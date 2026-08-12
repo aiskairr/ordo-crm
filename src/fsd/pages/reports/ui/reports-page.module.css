@@ -734,6 +734,10 @@
 }
 
 @media print {
+  .page {
+    overflow: visible !important;
+  }
+
   .page > :not(.printReport) {
     display: none !important;
   }
@@ -749,8 +753,9 @@
 
   .printReport {
     display: block;
-    position: static;
-    inset: auto;
+    position: absolute;
+    top: 0;
+    left: 0;
     width: 100%;
     max-width: none;
     margin: 0;

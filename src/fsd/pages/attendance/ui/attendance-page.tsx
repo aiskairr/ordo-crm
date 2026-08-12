@@ -54,6 +54,16 @@ function useWorkTimer(checkInTime?: string) {
   return Math.max(0, Math.floor((now - new Date(checkInTime).getTime()) / 60000));
 }
 
+function printAttendanceTimesheet() {
+  const printModeClass = "attendance-print-mode";
+  const cleanup = () => document.body.classList.remove(printModeClass);
+
+  document.body.classList.add(printModeClass);
+  window.addEventListener("afterprint", cleanup, { once: true });
+  window.print();
+  window.setTimeout(cleanup, 60_000);
+}
+
 export function AttendancePage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -350,7 +360,7 @@ export function AttendancePage() {
                     <Download size={18} />
                     CSV
                   </button>
-                  <button type="button" className={styles.secondaryButton} onClick={() => window.print()} disabled={reportQuery.isLoading}>
+                  <button type="button" className={styles.secondaryButton} onClick={printAttendanceTimesheet} disabled={reportQuery.isLoading}>
                     <Printer size={18} />
                     Печать табеля
                   </button>

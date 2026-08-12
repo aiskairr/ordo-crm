@@ -400,7 +400,7 @@ export function AttendanceTimesheet({ users, records, calendar, payments, schedu
           </section>
         </div>
       ) : null}
-      <div className={`${styles.printSheet} attendance-print-sheet`} aria-hidden="true">
+      <div className={`${styles.printSheet} attendance-print-sheet`}>
         {printWeeks.map((week, weekIndex) => (
           <section className={styles.printPage} key={week[0]?.iso || weekIndex}>
             <header className={styles.printHeader}>

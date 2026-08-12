@@ -231,8 +231,8 @@ function ReportPrint({ rows, totals, canViewProfit, reportTitle, dateFrom, dateT
 
 export function ReportsPrint({ mode, row, rows, totals, canViewProfit, reportTitle, dateFrom, dateTo }: ReportsPrintProps) {
   const printClassName = mode === "report"
-    ? `${styles.printReport} ${styles.reportPrintReport}`
-    : styles.printReport;
+    ? `${styles.printReport} ${styles.reportPrintReport} reports-print-sheet`
+    : `${styles.printReport} reports-print-sheet`;
   return (
     <section className={printClassName} aria-hidden={mode ? "false" : "true"}>
       {mode === "report" ? (

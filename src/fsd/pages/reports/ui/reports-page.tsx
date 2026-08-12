@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { BarChart3, ChevronLeft, ChevronRight, PencilLine, Printer, Receipt, RefreshCcw, RotateCcw, ScrollText } from "lucide-react";
 import {
@@ -224,11 +225,21 @@ function sanitizeFileName(value: string) {
 
 function printWithTitle(title: string) {
   const oldTitle = document.title;
-  document.title = sanitizeFileName(title);
-  window.print();
-  window.setTimeout(() => {
+  const printModeClass = "reports-print-mode";
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     document.title = oldTitle;
-  }, 1000);
+    document.body.classList.remove(printModeClass);
+    window.removeEventListener("afterprint", cleanup);
+  };
+
+  document.title = sanitizeFileName(title);
+  document.body.classList.add(printModeClass);
+  window.addEventListener("afterprint", cleanup, { once: true });
+  window.print();
+  window.setTimeout(cleanup, 60_000);
 }
 
 function canCreateReturn(row: ReportRow) {
@@ -398,9 +409,11 @@ export function ReportsPage() {
   };
 
   const handlePrintReport = () => {
-    setPrintMode("report");
-    setPrintRow(null);
-    window.setTimeout(() => printWithTitle(`${currentReportTitle} ${dateFrom} - ${dateTo}`), 0);
+    flushSync(() => {
+      setPrintMode("report");
+      setPrintRow(null);
+    });
+    printWithTitle(`${currentReportTitle} ${dateFrom} - ${dateTo}`);
   };
 
   const handlePrintReceipt = (row: ReportRow) => {
@@ -424,9 +437,11 @@ export function ReportsPage() {
   };
 
   const handlePrintWaybill = (row: ReportRow) => {
-    setPrintMode("waybill");
-    setPrintRow(row);
-    window.setTimeout(() => printWithTitle(`Товарная накладная ${row.name}`), 0);
+    flushSync(() => {
+      setPrintMode("waybill");
+      setPrintRow(row);
+    });
+    printWithTitle(`Товарная накладная ${row.name}`);
   };
 
   useEffect(() => {

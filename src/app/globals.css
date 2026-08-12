@@ -168,12 +168,21 @@ textarea:disabled {
     background: #fff !important;
   }
 
-  body * {
+  body.attendance-print-mode * {
     visibility: hidden !important;
   }
 
-  .attendance-print-sheet,
-  .attendance-print-sheet * {
+  body.attendance-print-mode .attendance-print-sheet,
+  body.attendance-print-mode .attendance-print-sheet * {
+    visibility: visible !important;
+  }
+
+  body.reports-print-mode * {
+    visibility: hidden !important;
+  }
+
+  body.reports-print-mode .reports-print-sheet,
+  body.reports-print-mode .reports-print-sheet * {
     visibility: visible !important;
   }
 }
