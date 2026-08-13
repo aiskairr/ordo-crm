@@ -87,10 +87,21 @@ function renderGallery(product: ProductCatalogProduct) {
 }
 
 function renderProduct(document: ProductCatalogDocument, product: ProductCatalogProduct, index: number) {
-  const meta = [
-    product.folderName ? `<span>${escapeHtml(product.folderName)}</span>` : "",
-    product.article ? `<span>Артикул ${escapeHtml(product.article)}</span>` : "",
-  ].filter(Boolean).join("");
+  const normalizedNameLength = product.name.trim().length;
+  const titleSizeClass = normalizedNameLength > 85
+    ? " product-title--very-long"
+    : normalizedNameLength > 48
+      ? " product-title--long"
+      : "";
+  const formattedPrice = formatMoney(product.price);
+  const priceSizeClass = formattedPrice.length > 12
+    ? " price--very-long"
+    : formattedPrice.length > 8
+      ? " price--long"
+      : "";
+  const price = document.showPrices
+    ? `<div class="price ${product.priceAvailable ? "" : "price--empty"}${priceSizeClass}"><span>${escapeHtml(product.priceLabel || "Цена")}</span><div class="price-value">${product.priceAvailable ? `<strong>${escapeHtml(formattedPrice)}</strong><small>${escapeHtml(formatCurrency(product.priceCurrency))}</small>` : `<strong>Не задана</strong>`}</div></div>`
+    : "";
 
   return `<article class="product-page">
     <header class="product-header">
@@ -106,18 +117,24 @@ function renderProduct(document: ProductCatalogDocument, product: ProductCatalog
         <section class="product-intro">
           <div>
             <div class="eyebrow">Каталог техники</div>
-            <h2>${escapeHtml(product.name)}</h2>
-            ${meta ? `<div class="meta">${meta}</div>` : ""}
+            <h2 class="product-title${titleSizeClass}">${escapeHtml(product.name)}</h2>
+            ${price}
+            ${product.article ? `<div class="meta"><span>Артикул ${escapeHtml(product.article)}</span></div>` : ""}
           </div>
         </section>
         ${product.description ? `<section class="details-block description"><h3>Описание</h3><p>${escapeHtml(product.description)}</p></section>` : ""}
-        ${document.showPrices ? `<div class="price ${product.priceAvailable ? "" : "price--empty"}"><span>${escapeHtml(product.priceLabel || "Цена")}</span>${product.priceAvailable ? `<strong>${escapeHtml(formatMoney(product.price))}</strong><small>${escapeHtml(formatCurrency(product.priceCurrency))}</small>` : `<strong>Не задана</strong>`}</div>` : ""}
       </div>
     </section>
   </article>`;
 }
 
 export function buildProductCatalogHtml(document: ProductCatalogDocument) {
+  const subtitleLength = document.subtitle.trim().length;
+  const subtitleClass = subtitleLength > 800
+    ? " cover-subtitle--very-long"
+    : subtitleLength > 400
+      ? " cover-subtitle--long"
+      : "";
   return `<!doctype html>
 <html lang="ru">
 <head>
@@ -147,11 +164,13 @@ export function buildProductCatalogHtml(document: ProductCatalogDocument) {
     .brand-logo--company { width: 66mm; height: 21mm; }
     .brand-logo--partner { width: 48mm; height: 18mm; }
     .brand-divider { width: 1px; height: 16mm; background: #dedede; }
-    .cover-content { position: relative; z-index: 2; display: grid; align-content: center; flex: 1; padding: 7mm 0 10mm; }
+    .cover-content { position: relative; z-index: 2; display: grid; min-height: 0; align-content: center; flex: 1; padding: 7mm 0 10mm; }
     .cover-label { width: max-content; margin-bottom: 4mm; border-radius: 999px; background: #fff0f0; color: var(--red-dark); font-weight: 900; letter-spacing: .14em; padding: 2.5mm 4mm; text-transform: uppercase; }
     .cover-content h1 { max-width: 175mm; margin: 0; font-size: 18mm; line-height: .95; letter-spacing: -.045em; }
     .cover-content h1 em { display: block; color: var(--red); font-style: normal; }
-    .cover-content p { max-width: 145mm; margin: 5mm 0 0; color: #515151; font-size: 4.2mm; line-height: 1.35; }
+    .cover-content p { max-width: 175mm; margin: 5mm 0 0; color: #515151; font-size: 3.7mm; line-height: 1.38; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .cover-content p.cover-subtitle--long { font-size: 3.15mm; line-height: 1.32; }
+    .cover-content p.cover-subtitle--very-long { font-size: 2.7mm; line-height: 1.28; }
     .cover-summary { position: relative; z-index: 2; display: grid; width: 48mm; }
     .cover-summary div { min-height: 21mm; border: 1px solid #ededed; border-radius: 4mm; background: #fff; padding: 4mm; box-shadow: 0 4mm 9mm rgba(34,34,34,.07); }
     .cover-summary span { display: block; color: #858585; font-size: 2.7mm; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
@@ -167,16 +186,21 @@ export function buildProductCatalogHtml(document: ProductCatalogDocument) {
     .product-media-column, .product-info-column { min-width: 0; min-height: 0; height: 100%; overflow: hidden; border-radius: 5mm; }
     .product-media-column { display: grid; border: 1px solid #ededed; background: #fafafa; padding: 3mm; }
     .product-info-column { display: grid; align-content: start; gap: 4mm; border: 1px solid #ededed; border-top: 3mm solid var(--red); background: #fff; padding: 6mm 5mm; }
-    .product-intro { display: grid; align-items: start; gap: 5mm; padding: 0 0 2mm; break-inside: avoid; page-break-inside: avoid; }
+    .product-intro { display: grid; min-height: 62mm; align-items: start; gap: 5mm; padding: 0 0 2mm; break-inside: avoid; page-break-inside: avoid; }
     .product-intro > div:first-child { min-width: 0; }
     .eyebrow { color: var(--red); font-size: 3mm; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; }
-    .product-intro h2 { max-width: 100%; margin: 1.5mm 0 0; font-size: 7.2mm; line-height: 1.05; letter-spacing: -.025em; overflow-wrap: anywhere; }
-    .meta { display: flex; flex-wrap: wrap; gap: 2mm; margin-top: 4mm; }
+    .product-intro h2 { max-width: 100%; margin: 1.5mm 0 0; font-size: 7.2mm; line-height: 1.08; letter-spacing: -.025em; overflow-wrap: anywhere; word-break: normal; hyphens: auto; }
+    .product-intro h2.product-title--long { font-size: 6.2mm; line-height: 1.1; }
+    .product-intro h2.product-title--very-long { font-size: 5.2mm; line-height: 1.12; }
+    .meta { display: flex; flex-wrap: wrap; gap: 2mm; margin-top: 2.5mm; }
     .meta span { border-radius: 999px; background: #f5f5f5; color: #5b5b5b; font-weight: 700; padding: 2mm 3mm; }
-    .price { width: 100%; border: 1px solid #e40000; border-radius: 4mm; background: #ff1010 !important; color: #fff !important; padding: 4mm; box-shadow: 0 3mm 7mm rgba(255,16,16,.2); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .price span { display: block; font-size: 2.8mm; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-    .price strong { display: inline-block; margin-top: 2mm; font-size: 8mm; line-height: 1; }
-    .price small { margin-left: 1mm; font-size: 3.5mm; font-weight: 800; }
+    .price { width: 100%; margin-top: 4mm; overflow: hidden; border: 1px solid #e40000; border-radius: 3.5mm; background: #ff1010 !important; color: #fff !important; padding: 3mm 3.5mm; box-shadow: 0 3mm 7mm rgba(255,16,16,.2); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .price span { display: block; overflow: hidden; font-size: 2.5mm; font-weight: 800; letter-spacing: .06em; line-height: 1.2; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+    .price-value { display: flex; min-width: 0; align-items: baseline; gap: 1mm; margin-top: 1.4mm; white-space: nowrap; }
+    .price strong { display: block; min-width: 0; font-size: 4.8mm; line-height: 1; letter-spacing: -.02em; }
+    .price small { flex: 0 0 auto; font-size: 2.4mm; font-weight: 800; }
+    .price--long strong { font-size: 4.2mm; }
+    .price--very-long strong { font-size: 3.7mm; }
     .gallery { display: grid; width: 100%; height: 100%; min-height: 0; overflow: hidden; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(0, 1fr); gap: 3mm; break-inside: avoid; page-break-inside: avoid; }
     .gallery--single { grid-template-columns: 1fr; align-content: center; padding: 18mm 7mm; }
     .gallery--count-2 { grid-template-columns: 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); }
@@ -223,7 +247,7 @@ export function buildProductCatalogHtml(document: ProductCatalogDocument) {
     <div class="cover-content">
       <div class="cover-label">Белек Техника × GiftON</div>
       <h1>${escapeHtml(document.title)}<em>${escapeHtml(document.createdAt.getFullYear())}</em></h1>
-      ${document.subtitle ? `<p>${escapeHtml(document.subtitle)}</p>` : ""}
+      ${document.subtitle ? `<p class="cover-subtitle${subtitleClass}">${escapeHtml(document.subtitle)}</p>` : ""}
     </div>
     <div class="cover-summary">
       <div><span>Сформирован</span><strong>${escapeHtml(formatDate(document.createdAt))}</strong></div>

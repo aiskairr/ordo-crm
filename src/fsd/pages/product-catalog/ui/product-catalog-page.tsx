@@ -198,7 +198,14 @@ export function ProductCatalogPage() {
               </label>
               <label>
                 <span>Подзаголовок</span>
-                <input value={subtitle} maxLength={240} onChange={(event) => setSubtitle(event.target.value)} placeholder="Короткое описание подборки" />
+                <textarea
+                  value={subtitle}
+                  maxLength={1200}
+                  rows={5}
+                  onChange={(event) => setSubtitle(event.target.value)}
+                  placeholder="Описание каталога — до 1200 символов"
+                />
+                <small className={styles.characterCount}>{subtitle.length} / 1200</small>
               </label>
               <label>
                 <span>Вид цены в каталоге</span>

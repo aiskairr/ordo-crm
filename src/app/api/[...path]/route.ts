@@ -6957,7 +6957,7 @@ async function getProductCatalogProducts(payload: JsonRecord): Promise<ProductCa
 
 async function createProductCatalogPrintable(payload: JsonRecord) {
   const title = asString(payload.title, "Каталог техники").trim().slice(0, 80) || "Каталог техники";
-  const subtitle = asString(payload.subtitle).trim().slice(0, 240);
+  const subtitle = asString(payload.subtitle).trim().slice(0, 1200);
   const [products, companyLogoDataUrl, partnerLogoDataUrl] = await Promise.all([
     getProductCatalogProducts(payload),
     getProductCatalogLogoDataUrl("belek-tehnika-logo.svg"),

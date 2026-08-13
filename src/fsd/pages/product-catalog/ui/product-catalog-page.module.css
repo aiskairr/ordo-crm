@@ -176,6 +176,7 @@
 }
 
 .formGrid input,
+.formGrid textarea,
 .formGrid select,
 .searchBox input {
   width: 100%;
@@ -194,11 +195,31 @@
   padding: 0 14px;
 }
 
+.formGrid textarea {
+  min-height: 126px;
+  resize: vertical;
+  border-radius: 13px;
+  padding: 13px 14px;
+  line-height: 1.45;
+}
+
+.formGrid label:nth-child(2) {
+  grid-column: 1 / -1;
+}
+
+.characterCount {
+  justify-self: end;
+  color: var(--catalog-muted);
+  font-size: 12px;
+  font-weight: 750;
+}
+
 .formGrid label:last-child {
   grid-column: 1 / -1;
 }
 
 .formGrid input:focus,
+.formGrid textarea:focus,
 .formGrid select:focus,
 .searchBox:focus-within {
   border-color: rgba(255, 22, 22, 0.75);
