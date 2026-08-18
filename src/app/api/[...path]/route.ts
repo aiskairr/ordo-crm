@@ -3748,6 +3748,19 @@ function getReportPositionCostTotal(position: JsonRecord, currenciesByHref = new
   return roundMoney(cost * asNumber(position.quantity));
 }
 
+function getReportOrganizationName(document: JsonRecord) {
+  const sourceName = asString(asRecord(document.organization).name);
+  const storeName = asString(asRecord(document.retailStore).name || asRecord(document.store).name);
+  const branch = canonicalSalesBranch(storeName);
+  if (branch === "besh") {
+    return getMoySkladEnvValue("BESH_ORGANIZATION_NAME", "ИП Беш-Сары");
+  }
+  if (branch === "ayu") {
+    return getMoySkladEnvValue("AYU_ORGANIZATION_NAME", "ИП Аю-Гранд");
+  }
+  return sourceName;
+}
+
 function mapMoySkladReportDocument(
   value: unknown,
   documentType: string,
@@ -3822,7 +3835,7 @@ function mapMoySkladReportDocument(
     commission,
     netProfit,
     storeName: asString(asRecord(row.retailStore).name || asRecord(row.store).name),
-    organizationName: asString(asRecord(row.organization).name),
+    organizationName: getReportOrganizationName(row),
     organizationHref: asString(asRecord(asRecord(row.organization).meta).href),
     customerId: asString(agent.id) || getIdFromHref(asString(asRecord(agent.meta).href)),
     customerHref: asString(asRecord(agent.meta).href),
@@ -3930,7 +3943,7 @@ async function getMoySkladSalesReport(
   const customerType = url.searchParams.get("customerType") || "";
   const search = (url.searchParams.get("search") || "").trim().toLowerCase();
   const cacheKey = [
-    "currency-v5-retail-customer-type",
+    "currency-v6-branch-organization",
     dateFrom,
     dateTo,
     documentTypes.join(","),
