@@ -1,4 +1,5 @@
 import { apiClient } from "@/src/fsd/shared/api";
+import { sortByRussianName } from "@/src/fsd/shared/lib/sort-by-name";
 
 export type BankCommissionPayment = {
   saleId: string;
@@ -113,10 +114,11 @@ function normalizePaymentTypeDirectoryItem(value: unknown): PaymentTypeDirectory
 }
 
 export async function getPaymentTypeDirectory() {
-  const payload = asRecord(await apiClient<unknown>("/api/payment-types"));
-  return asArray(payload.paymentTypes)
+  const payload = asRecord(await apiClient<unknown>("/api/payment-types", { cache: "no-store" }));
+  const items = asArray(payload.paymentTypes)
     .map(normalizePaymentTypeDirectoryItem)
     .filter((item) => item.id && item.name);
+  return sortByRussianName(items);
 }
 
 export async function getBankCommissionSession() {

@@ -1,5 +1,5 @@
 import { apiClient } from "@/src/fsd/shared/api";
-import type { CatalogProduct, ProductCatalogFile, ProductCatalogPayload } from "../model/product-catalog-model";
+import type { CatalogProduct, ProductCatalogFile, ProductCatalogHistoryEntry, ProductCatalogPayload } from "../model/product-catalog-model";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -68,6 +68,48 @@ export async function createProductCatalog(payload: ProductCatalogPayload): Prom
     throw new Error(asString(errorPayload.error || errorPayload.message) || "Не удалось создать PDF-каталог.");
   }
 
+  return {
+    blob: await response.blob(),
+    fileName: getHeaderFileName(response.headers.get("Content-Disposition")),
+    contentType: response.headers.get("Content-Type") || "application/octet-stream",
+    historyId: response.headers.get("X-Product-Catalog-History-Id") || "",
+    historyWarning: decodeURIComponent(response.headers.get("X-Product-Catalog-History-Warning") || ""),
+  };
+}
+
+function normalizeHistoryEntry(value: unknown): ProductCatalogHistoryEntry {
+  const row = asRecord(value);
+  return {
+    id: asString(row.id),
+    title: asString(row.title),
+    subtitle: asString(row.subtitle),
+    showPrices: row.showPrices !== false,
+    priceTypeName: asString(row.priceTypeName),
+    itemsCount: Math.max(0, Math.round(asNumber(row.itemsCount))),
+    createdBy: asString(row.createdBy),
+    createdAt: asString(row.createdAt),
+  };
+}
+
+export async function getProductCatalogHistory(): Promise<ProductCatalogHistoryEntry[]> {
+  const response = await apiClient<unknown>("/api/product-catalog/history?limit=100", { cache: "no-store" });
+  const rows = asRecord(response).history;
+  return (Array.isArray(rows) ? rows : []).map(normalizeHistoryEntry).filter((entry) => entry.id);
+}
+
+export async function reprintProductCatalog(id: string): Promise<ProductCatalogFile> {
+  const response = await fetch(`/api/product-catalog/history/${encodeURIComponent(id)}/pdf`, {
+    credentials: "include",
+    cache: "no-store",
+    headers: { Accept: "application/pdf, text/html, application/json" },
+  });
+  if (!response.ok) {
+    const contentType = response.headers.get("content-type") || "";
+    const payload = contentType.includes("application/json")
+      ? asRecord(await response.json().catch(() => ({})))
+      : {};
+    throw new Error(asString(payload.error || payload.message) || "Не удалось повторно создать PDF-каталог.");
+  }
   return {
     blob: await response.blob(),
     fileName: getHeaderFileName(response.headers.get("Content-Disposition")),

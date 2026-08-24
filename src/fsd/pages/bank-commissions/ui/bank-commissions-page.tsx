@@ -7,6 +7,7 @@ import { Download, Landmark, Pencil, Plus, X } from "lucide-react";
 import { useToast } from "@/src/fsd/shared/ui/toast";
 import { getErrorText } from "@/src/fsd/shared/lib/errors";
 import { ClearableNumberInput } from "@/src/fsd/shared/ui/clearable-number-input";
+import { sortByRussianName } from "@/src/fsd/shared/lib/sort-by-name";
 import {
   createPaymentType,
   getBankCommissions,
@@ -86,11 +87,12 @@ export function BankCommissionsPage() {
     },
     onSuccess: async (saved) => {
       setEditor(null);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["bank-payment-types"] }),
-        queryClient.invalidateQueries({ queryKey: ["payment-types"] }),
-        queryClient.invalidateQueries({ queryKey: ["bank-commissions"] }),
-      ]);
+      queryClient.setQueryData<Awaited<ReturnType<typeof getPaymentTypeDirectory>>>(["bank-payment-types"], (current = []) => {
+        const withoutSaved = current.filter((item) => item.id !== saved.id && item.href !== saved.href);
+        return sortByRussianName([...withoutSaved, saved]);
+      });
+      queryClient.removeQueries({ queryKey: ["payment-types"], exact: true });
+      await queryClient.invalidateQueries({ queryKey: ["bank-commissions"] });
       showToast({ tone: "success", title: "Ставка сохранена", description: `${saved.name}: ${percent(saved.ratePercent)}` });
     },
     onError: (error) => showToast({ tone: "error", title: "Не удалось сохранить ставку", description: getErrorText(error) }),

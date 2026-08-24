@@ -2,14 +2,36 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Banknote, Printer, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, Banknote, Copy, ExternalLink, Link2, Printer, RefreshCw, Search } from "lucide-react";
 import { useToast } from "@/src/fsd/shared/ui/toast";
 import { getErrorText } from "@/src/fsd/shared/lib/errors";
-import { createReconciliationPayment, getReconciliationDebtors, getReconciliationDetails, type Debtor } from "../api/reconciliation-api";
+import {
+  createReconciliationPayment,
+  createReconciliationShare,
+  getReconciliationDebtors,
+  getReconciliationDetails,
+  type CreateReconciliationShareResponse,
+  type Debtor,
+} from "../api/reconciliation-api";
 import styles from "./reconciliation-page.module.css";
 
 const money = (value: number) => `${new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value || 0)} сом`;
 const dateTime = (value: string) => value ? new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "-";
+
+async function copyText(value: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  document.execCommand("copy");
+  textarea.remove();
+}
 
 export function ReconciliationPage() {
   const { showToast } = useToast();
@@ -23,6 +45,7 @@ export function ReconciliationPage() {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentCurrency, setPaymentCurrency] = useState<"KGS" | "USD">("KGS");
   const [paymentDescription, setPaymentDescription] = useState("");
+  const [share, setShare] = useState<CreateReconciliationShareResponse | null>(null);
 
   const debtorsQuery = useInfiniteQuery({
     queryKey: ["reconciliation-debtors", appliedSearch, appliedCustomerType],
@@ -62,6 +85,19 @@ export function ReconciliationPage() {
       await Promise.all([detailsQuery.refetch(), debtorsQuery.refetch()]);
     },
     onError: (error) => showToast({ tone: "error", title: "Не удалось внести платёж", description: getErrorText(error) }),
+  });
+  const shareMutation = useMutation({
+    mutationFn: (id: string) => createReconciliationShare(id),
+    onSuccess: async (result) => {
+      setShare(result);
+      await copyText(result.url).catch(() => undefined);
+      showToast({
+        tone: "success",
+        title: "Ссылка для контрагента создана",
+        description: "Ссылка скопирована. Она действует 30 дней и показывает актуальные данные.",
+      });
+    },
+    onError: (error) => showToast({ tone: "error", title: "Не удалось создать публичную ссылку", description: getErrorText(error) }),
   });
   const {
     error: debtorsError,
@@ -131,12 +167,20 @@ export function ReconciliationPage() {
 
   const openDebtor = (debtor: Debtor) => {
     resetPaymentForm();
+    setShare(null);
     setSelected(debtor);
   };
 
   const closeDebtor = () => {
     resetPaymentForm();
+    setShare(null);
     setSelected(null);
+  };
+
+  const copyShareLink = async () => {
+    if (!share?.url) return;
+    await copyText(share.url);
+    showToast({ tone: "success", title: "Ссылка скопирована" });
   };
 
   const submitIncomingPayment = () => {
@@ -284,10 +328,25 @@ export function ReconciliationPage() {
               </div>
               <div className={styles.modalActions}>
                 <button type="button" onClick={() => setPaymentFormOpen((open) => !open)}><Banknote size={16} /> Внести платёж</button>
+                <button type="button" onClick={() => shareMutation.mutate(selected.id)} disabled={shareMutation.isPending}>
+                  <Link2 size={16} /> {shareMutation.isPending ? "Создаю..." : "Ссылка клиенту"}
+                </button>
                 <button type="button" onClick={printAct}><Printer size={16} /> Печать</button>
                 <button type="button" onClick={closeDebtor}>Закрыть</button>
               </div>
             </header>
+
+            {share ? (
+              <div className={styles.sharePanel}>
+                <div>
+                  <strong>Публичный акт сверки готов</strong>
+                  <span>Доступ до {dateTime(share.expiresAt)}. Ссылку можно отправить контрагенту.</span>
+                  <input value={share.url} readOnly aria-label="Публичная ссылка на акт сверки" />
+                </div>
+                <button type="button" onClick={copyShareLink}><Copy size={16} /> Копировать</button>
+                <a href={share.url} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Открыть</a>
+              </div>
+            ) : null}
 
             {paymentFormOpen ? (
               <div className={styles.paymentForm}>

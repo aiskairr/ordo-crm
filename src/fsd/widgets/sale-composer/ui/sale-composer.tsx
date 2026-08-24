@@ -9,6 +9,8 @@ import { StatusPanel } from "@/src/fsd/shared/ui/status";
 import { useToast } from "@/src/fsd/shared/ui/toast";
 import { ClearableNumberInput } from "@/src/fsd/shared/ui/clearable-number-input";
 import { getErrorText } from "@/src/fsd/shared/lib/errors";
+import { sortByRussianName } from "@/src/fsd/shared/lib/sort-by-name";
+import { isCashPaymentName } from "@/src/fsd/shared/lib/payment-type";
 import { printSalesReceipt, type SalesReceiptData } from "@/src/fsd/features/print-sales-receipt";
 import type { CurrentSalesUser, PaymentTypeOption, RetailStore, SalesConfig, SelectOption } from "@/src/fsd/pages/sales/api/sales-api";
 import { calculateSale, createOrder, getCustomers, getProducts } from "@/src/fsd/pages/sales/api/sales-api";
@@ -267,7 +269,7 @@ function normalizeCreatedOrderResult(
 
 function isCashPaymentType(paymentType: PaymentTypeOption) {
   const name = paymentType.name.toLowerCase();
-  return name.includes("налич") || name.includes("cash") || name.includes("карта");
+  return isCashPaymentName(name) || name.includes("карта");
 }
 
 function isQrPaymentType(paymentType: PaymentTypeOption) {
@@ -278,13 +280,8 @@ function isDebtPaymentType(paymentType: PaymentTypeOption) {
   return paymentType.name.toLowerCase().includes("долг");
 }
 
-function isCashOnlyPaymentType(paymentType: PaymentTypeOption) {
-  const name = paymentType.name.toLowerCase();
-  return name.includes("налич") || name.includes("cash") || name.includes("карта");
-}
-
 function isBankScenarioPaymentType(paymentType: PaymentTypeOption) {
-  return !isDebtPaymentType(paymentType) && !isCashOnlyPaymentType(paymentType);
+  return !isDebtPaymentType(paymentType) && !isCashPaymentType(paymentType);
 }
 
 function isMixedPaymentType(paymentType: PaymentTypeOption) {
@@ -366,10 +363,10 @@ function findCurrentEmployee(employees: SelectOption[], currentUser: CurrentSale
 }
 
 function visiblePaymentTypes(paymentTypes: PaymentTypeOption[], scenario: PaymentScenario) {
-  if (scenario === "cash") return paymentTypes.filter(isCashPaymentType);
-  if (scenario === "debt") return paymentTypes.filter(isDebtPaymentType);
-  if (scenario === "mixed") return paymentTypes.filter(isMixedPaymentType);
-  return paymentTypes.filter(isBankScenarioPaymentType);
+  if (scenario === "cash") return sortByRussianName(paymentTypes.filter(isCashPaymentType));
+  if (scenario === "debt") return sortByRussianName(paymentTypes.filter(isDebtPaymentType));
+  if (scenario === "mixed") return sortByRussianName(paymentTypes.filter(isMixedPaymentType));
+  return sortByRussianName(paymentTypes.filter(isBankScenarioPaymentType));
 }
 
 async function readReceiptPhoto(file: File) {

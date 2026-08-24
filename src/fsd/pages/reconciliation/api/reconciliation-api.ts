@@ -243,6 +243,12 @@ export type CreateReconciliationPaymentResponse = {
   remainingDebt: number;
 };
 
+export type CreateReconciliationShareResponse = {
+  url: string;
+  expiresAt: string;
+  counterpartyName: string;
+};
+
 export async function createReconciliationPayment(id: string, input: CreateReconciliationPaymentPayload): Promise<CreateReconciliationPaymentResponse> {
   const payload = asRecord(await apiClient<unknown>(`/api/reconciliation/debtors/${encodeURIComponent(id)}/payments`, {
     method: "POST",
@@ -262,5 +268,35 @@ export async function createReconciliationPayment(id: string, input: CreateRecon
       webUrl: asString(payment.webUrl),
     },
     remainingDebt: asNumber(payload.remainingDebt),
+  };
+}
+
+export async function createReconciliationShare(id: string): Promise<CreateReconciliationShareResponse> {
+  const payload = asRecord(await apiClient<unknown>(`/api/reconciliation/debtors/${encodeURIComponent(id)}/share`, {
+    method: "POST",
+    body: { dateFrom: "2020-01-01", expiresInDays: 30 },
+    timeoutMs: 60000,
+  }));
+  const rawUrl = asString(payload.url);
+  const publicPath = asString(payload.path);
+  let resolvedUrl = rawUrl;
+  if (typeof window !== "undefined") {
+    if (publicPath) {
+      resolvedUrl = new URL(publicPath, window.location.origin).toString();
+    } else {
+      try {
+        const parsed = new URL(rawUrl);
+        if (["0.0.0.0", "localhost", "127.0.0.1"].includes(parsed.hostname)) {
+          resolvedUrl = new URL(`${parsed.pathname}${parsed.search}${parsed.hash}`, window.location.origin).toString();
+        }
+      } catch {
+        resolvedUrl = new URL(rawUrl, window.location.origin).toString();
+      }
+    }
+  }
+  return {
+    url: resolvedUrl,
+    expiresAt: asString(payload.expiresAt),
+    counterpartyName: asString(payload.counterpartyName),
   };
 }

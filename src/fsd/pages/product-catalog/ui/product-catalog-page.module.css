@@ -72,6 +72,29 @@
   line-height: 1.55;
 }
 
+.heroActions {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  min-width: 430px;
+  gap: 10px;
+}
+
+.heroActions > button {
+  display: inline-flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid rgba(255, 22, 22, 0.18);
+  border-radius: 14px;
+  background: #fff3f3;
+  color: var(--catalog-red-dark);
+  font: inherit;
+  font-weight: 900;
+  cursor: pointer;
+}
+
 .brandPreview {
   position: relative;
   z-index: 1;
@@ -655,6 +678,167 @@
   text-align: center;
 }
 
+.historyBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background: rgba(18, 18, 24, 0.58);
+  backdrop-filter: blur(10px);
+  padding: 22px;
+}
+
+.historyModal {
+  display: grid;
+  width: min(1040px, 100%);
+  max-height: min(88dvh, 900px);
+  gap: 18px;
+  overflow: auto;
+  border: 1px solid rgba(255, 22, 22, 0.16);
+  border-radius: 25px;
+  background: #ffffff;
+  box-shadow: 0 30px 100px rgba(10, 12, 20, 0.28);
+  padding: 24px;
+}
+
+.historyHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.historyHeader > div {
+  display: grid;
+  gap: 6px;
+}
+
+.historyHeader span,
+.historyHeader h2,
+.historyHeader p {
+  margin: 0;
+}
+
+.historyHeader span {
+  color: var(--catalog-red-dark);
+  font-size: 12px;
+  font-weight: 950;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.historyHeader h2 {
+  color: var(--catalog-ink);
+  font-size: clamp(28px, 4vw, 40px);
+}
+
+.historyHeader p {
+  color: var(--catalog-muted);
+  font-weight: 700;
+}
+
+.historyHeader > button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: 13px;
+  background: #fff0f0;
+  color: var(--catalog-red-dark);
+  cursor: pointer;
+}
+
+.historyList {
+  display: grid;
+  gap: 10px;
+}
+
+.historyList article {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) minmax(150px, auto) auto;
+  gap: 14px;
+  align-items: center;
+  border: 1px solid rgba(47, 54, 75, 0.13);
+  border-radius: 17px;
+  background: #fafafa;
+  padding: 13px;
+}
+
+.historyIcon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 14px;
+  background: #ffecec;
+  color: var(--catalog-red-dark);
+}
+
+.historyInfo,
+.historyMeta {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.historyInfo strong,
+.historyMeta strong {
+  color: var(--catalog-ink);
+}
+
+.historyInfo span,
+.historyInfo small,
+.historyMeta span {
+  color: var(--catalog-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.historyInfo strong,
+.historyInfo span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.historyList article > button {
+  display: inline-flex;
+  min-height: 43px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--catalog-red), var(--catalog-red-dark));
+  color: #ffffff;
+  font: inherit;
+  font-weight: 900;
+  padding: 0 14px;
+  cursor: pointer;
+}
+
+.historyList article > button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.historyEmpty {
+  display: flex;
+  min-height: 100px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px dashed rgba(47, 54, 75, 0.2);
+  border-radius: 16px;
+  color: var(--catalog-muted);
+  font-weight: 750;
+  padding: 16px;
+  text-align: center;
+}
+
 .spin {
   animation: spin 0.8s linear infinite;
 }
@@ -664,6 +848,7 @@
 }
 
 @media (max-width: 1180px) {
+  .heroActions { min-width: 350px; }
   .brandPreview { min-width: 350px; }
   .layout { grid-template-columns: minmax(0, 1fr) 310px; }
 }
@@ -671,6 +856,7 @@
 @media (max-width: 980px) {
   .hero { display: grid; }
   .brandPreview { min-width: 0; }
+  .heroActions { min-width: 0; }
   .layout { grid-template-columns: 1fr; }
   .summary { position: static; }
   .summaryCover { min-height: 360px; }
@@ -694,4 +880,9 @@
   .itemNumber { width: 40px; height: 40px; }
   .itemActions { grid-column: 1 / -1; justify-content: flex-end; }
   .summaryCover { min-height: 380px; }
+  .historyBackdrop { align-items: end; padding: 8px; }
+  .historyModal { max-height: calc(100dvh - 16px); border-radius: 20px; padding: 16px; }
+  .historyList article { grid-template-columns: 46px minmax(0, 1fr); }
+  .historyIcon { width: 46px; height: 46px; }
+  .historyMeta, .historyList article > button { grid-column: 1 / -1; }
 }

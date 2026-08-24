@@ -1,6 +1,7 @@
 import type { Customer } from "@/src/fsd/entities/customer";
 import type { Product } from "@/src/fsd/entities/product";
 import { apiClient } from "@/src/fsd/shared/api";
+import { sortByRussianName } from "@/src/fsd/shared/lib/sort-by-name";
 
 export type SelectOption = {
   id: string;
@@ -184,9 +185,10 @@ export async function getRetailStores(): Promise<RetailStore[]> {
 }
 
 export async function getPaymentTypes(): Promise<PaymentTypeOption[]> {
-  return asArray(await apiClient<unknown>("/api/payment-types"), "paymentTypes")
+  const items = asArray(await apiClient<unknown>("/api/payment-types", { cache: "no-store" }), "paymentTypes")
     .map(normalizePaymentType)
     .filter((item) => item.id);
+  return sortByRussianName(items);
 }
 
 export async function getSalesChannels(): Promise<SelectOption[]> {

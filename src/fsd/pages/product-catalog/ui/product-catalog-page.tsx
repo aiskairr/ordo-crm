@@ -8,19 +8,22 @@ import {
   ArrowUp,
   Check,
   FileDown,
+  History,
   Images,
   LoaderCircle,
   PackageSearch,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import { getErrorText } from "@/src/fsd/shared/lib/errors";
 import { useToast } from "@/src/fsd/shared/ui/toast";
-import { createProductCatalog, searchCatalogProducts } from "../api/product-catalog-api";
+import { createProductCatalog, getProductCatalogHistory, reprintProductCatalog, searchCatalogProducts } from "../api/product-catalog-api";
 import {
   moveCatalogProduct,
   PRODUCT_CATALOG_MAX_PRODUCTS,
   type CatalogProduct,
+  type ProductCatalogHistoryEntry,
   type ProductCatalogFile,
 } from "../model/product-catalog-model";
 import styles from "./product-catalog-page.module.css";
@@ -89,6 +92,7 @@ export function ProductCatalogPage() {
   const [subtitle, setSubtitle] = useState("Техника для дома с актуальными фотографиями и ценами");
   const [showPrices, setShowPrices] = useState(true);
   const [priceTypeName, setPriceTypeName] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 450);
@@ -100,6 +104,11 @@ export function ProductCatalogPage() {
     queryFn: ({ signal }) => searchCatalogProducts(debouncedSearch, signal),
     enabled: debouncedSearch.length >= 2,
     staleTime: 60_000,
+  });
+  const historyQuery = useQuery({
+    queryKey: ["product-catalog-history"],
+    queryFn: getProductCatalogHistory,
+    enabled: historyOpen,
   });
 
   useEffect(() => {
@@ -128,6 +137,7 @@ export function ProductCatalogPage() {
     mutationFn: createProductCatalog,
     onSuccess: (file) => {
       openCatalogFile(file);
+      if (historyOpen) void historyQuery.refetch();
       showToast({
         tone: "success",
         title: file.contentType.includes("application/pdf") ? "PDF-каталог готов" : "Печатный каталог готов",
@@ -135,6 +145,9 @@ export function ProductCatalogPage() {
           ? `${selectedProducts.length} товаров · файл загружен`
           : "Открылось окно печати. Выберите «Сохранить как PDF».",
       });
+      if (file.historyWarning) {
+        showToast({ tone: "error", title: "PDF создан, но история не сохранена", description: file.historyWarning });
+      }
     },
     onError: (error) => showToast({
       tone: "error",
@@ -142,6 +155,23 @@ export function ProductCatalogPage() {
       description: getErrorText(error),
     }),
   });
+  const reprintMutation = useMutation({
+    mutationFn: (entry: ProductCatalogHistoryEntry) => reprintProductCatalog(entry.id),
+    onSuccess: (file) => {
+      openCatalogFile(file);
+      showToast({ tone: "success", title: "Каталог восстановлен", description: file.fileName });
+    },
+    onError: (error) => showToast({
+      tone: "error",
+      title: "Каталог не восстановлен",
+      description: getErrorText(error),
+    }),
+  });
+
+  useEffect(() => {
+    if (!historyQuery.error) return;
+    showToast({ tone: "error", title: "История каталогов недоступна", description: getErrorText(historyQuery.error) });
+  }, [historyQuery.error, showToast]);
 
   const addProduct = (product: CatalogProduct) => {
     if (selectedHrefs.has(product.href)) return;
@@ -174,10 +204,13 @@ export function ProductCatalogPage() {
           <h1>Каталог товаров</h1>
           <p>Выберите товары — система загрузит все фотографии из МойСклад и соберёт фирменный красно-белый каталог A4.</p>
         </div>
-        <div className={styles.brandPreview} aria-label="Логотипы каталога">
-          <Image src="/belek-tehnika-logo.svg" alt="Белек Техника" width={260} height={96} priority />
-          <i aria-hidden="true" />
-          <Image src="/gifton-logo.svg" alt="GiftON" width={210} height={80} priority />
+        <div className={styles.heroActions}>
+          <button type="button" onClick={() => setHistoryOpen(true)}><History size={19} /> История каталогов</button>
+          <div className={styles.brandPreview} aria-label="Логотипы каталога">
+            <Image src="/belek-tehnika-logo.svg" alt="Белек Техника" width={260} height={96} priority />
+            <i aria-hidden="true" />
+            <Image src="/gifton-logo.svg" alt="GiftON" width={210} height={80} priority />
+          </div>
         </div>
       </header>
 
@@ -327,6 +360,45 @@ export function ProductCatalogPage() {
           <p className={styles.summaryNote}>Во время создания система загрузит оригиналы всех фотографий выбранных позиций. Не закрывайте страницу.</p>
         </aside>
       </div>
+
+      {historyOpen ? (
+        <div className={styles.historyBackdrop} onClick={() => setHistoryOpen(false)} role="presentation">
+          <section className={styles.historyModal} onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true">
+            <header className={styles.historyHeader}>
+              <div>
+                <span>Архив PDF</span>
+                <h2>История каталогов</h2>
+                <p>Повторное создание сохраняет прежний порядок товаров и оформление.</p>
+              </div>
+              <button type="button" onClick={() => setHistoryOpen(false)} aria-label="Закрыть историю"><X size={20} /></button>
+            </header>
+            <div className={styles.historyList}>
+              {(historyQuery.data ?? []).map((entry) => (
+                <article key={entry.id}>
+                  <div className={styles.historyIcon}><FileDown size={20} /></div>
+                  <div className={styles.historyInfo}>
+                    <strong>{entry.title || "Каталог техники"}</strong>
+                    <span>{entry.subtitle || "Без подзаголовка"}</span>
+                    <small>{entry.createdAt ? new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" }).format(new Date(entry.createdAt)) : "Дата не указана"}</small>
+                  </div>
+                  <div className={styles.historyMeta}>
+                    <strong>{entry.itemsCount} товаров</strong>
+                    <span>{entry.showPrices ? entry.priceTypeName || "Цена по умолчанию" : "Без цен"}</span>
+                  </div>
+                  <button type="button" onClick={() => reprintMutation.mutate(entry)} disabled={reprintMutation.isPending}>
+                    {reprintMutation.isPending ? <LoaderCircle className={styles.spin} size={18} /> : <FileDown size={18} />}
+                    Создать снова
+                  </button>
+                </article>
+              ))}
+              {historyQuery.isLoading ? <div className={styles.historyEmpty}><LoaderCircle className={styles.spin} /> Загружаю историю…</div> : null}
+              {!historyQuery.isLoading && !historyQuery.error && !(historyQuery.data ?? []).length ? (
+                <div className={styles.historyEmpty}>История пока пустая. Создайте первый PDF-каталог.</div>
+              ) : null}
+            </div>
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }

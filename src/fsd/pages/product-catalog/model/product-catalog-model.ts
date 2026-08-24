@@ -28,6 +28,19 @@ export type ProductCatalogFile = {
   blob: Blob;
   fileName: string;
   contentType: string;
+  historyId?: string;
+  historyWarning?: string;
+};
+
+export type ProductCatalogHistoryEntry = {
+  id: string;
+  title: string;
+  subtitle: string;
+  showPrices: boolean;
+  priceTypeName: string;
+  itemsCount: number;
+  createdBy: string;
+  createdAt: string;
 };
 
 export function moveCatalogProduct(products: CatalogProduct[], index: number, direction: -1 | 1) {

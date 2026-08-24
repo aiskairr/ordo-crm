@@ -52,6 +52,20 @@ import {
   EmployeePaymentsStorageError,
   listEmployeePayments,
 } from "../_lib/employee-payments";
+import {
+  createReconciliationShare,
+  getReconciliationShareByToken,
+  ReconciliationSharesStorageError,
+  type ReconciliationShare,
+} from "../_lib/reconciliation-shares";
+import { sortByRussianName } from "@/src/fsd/shared/lib/sort-by-name";
+import { isCashPaymentName } from "@/src/fsd/shared/lib/payment-type";
+import {
+  createProductCatalogHistory,
+  getProductCatalogHistory,
+  listProductCatalogHistory,
+  ProductCatalogHistoryStorageError,
+} from "../_lib/product-catalog-history";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -346,6 +360,8 @@ type ReconciliationScanState = {
 
 const reconciliationListCache = new Map<string, ReconciliationScanState>();
 const reconciliationDetailsCache = new Map<string, { createdAt: number; value: JsonRecord }>();
+const publicReconciliationCache = new Map<string, { createdAt: number; value: JsonRecord }>();
+const publicReconciliationRequestCache = new Map<string, Promise<JsonRecord>>();
 
 const paymentRateRules: Record<string, Record<number, number>> = {
   "M+": { 3: 0.05, 6: 0.1, 12: 0.2 },
@@ -529,6 +545,7 @@ function shouldUseLegacyBackend(request: NextRequest, parts: string[]) {
     "attendance",
     "loyalty",
     "reconciliation",
+    "public-reconciliation",
     "payroll",
     "whatsapp",
     "super-admin",
@@ -2056,16 +2073,16 @@ async function enforceSaleBranch(payload: JsonRecord, user: CrmUser) {
 }
 
 async function getMoySkladCustomEntityOptions(entityId: string, fallback: PaymentOption[] = []): Promise<PaymentOption[]> {
-  if (!entityId) return fallback;
-  const rows = await moyskladRows(`/entity/customentity/${entityId}`, { limit: "100" }).catch(() => []);
-  if (!rows.length) return fallback;
-  return rows.map((value: unknown) => {
+  if (!entityId) return sortByRussianName(fallback);
+  const rows = await moyskladRows(`/entity/customentity/${entityId}`, { limit: "1000" }).catch(() => []);
+  if (!rows.length) return sortByRussianName(fallback);
+  return sortByRussianName(rows.map((value: unknown) => {
     const row = asRecord(value);
     const href = asString(asRecord(row.meta).href);
     const name = asString(row.name);
     const parsed = parsePaymentType(name);
     return { id: href, href, name, provider: parsed.provider, months: parsed.months, rate: getPaymentRate(parsed.provider, parsed.months, parseRateFromComment(asString(row.description))), comment: asString(row.description) };
-  }).filter((item: PaymentOption) => Boolean(item.href));
+  }).filter((item: PaymentOption) => Boolean(item.href)));
 }
 
 function getPaymentTypeCustomEntityId() {
@@ -2966,8 +2983,7 @@ function getReceivableAmount(calculation: JsonRecord, documentType: string) {
 }
 
 function isCashPrepaymentMethod(methodName: unknown) {
-  const name = asString(methodName).toLowerCase();
-  return name.includes("налич") || name.includes("cash");
+  return isCashPaymentName(methodName);
 }
 
 function getRetailPaymentSums(calculation: JsonRecord, documentTotal = asNumber(calculation.finalTotal)) {
@@ -2982,7 +2998,7 @@ function getRetailPaymentSums(calculation: JsonRecord, documentTotal = asNumber(
     return { cashSum: toMoySkladPrice(cashSum), noCashSum: toMoySkladPrice(total - cashSum) };
   }
   const prepaidTotal = roundMoney(asNumber(calculation.cashPrepayment) + asNumber(calculation.transferPrepayment));
-  if (prepaidTotal <= 0 && (paymentName.includes("налич") || paymentName.includes("cash"))) return { cashSum: toMoySkladPrice(total), noCashSum: 0 };
+  if (prepaidTotal <= 0 && isCashPaymentName(paymentName)) return { cashSum: toMoySkladPrice(total), noCashSum: 0 };
   if (prepaidTotal <= 0 && (paymentName.includes("карта") || paymentName.includes("qr"))) return { cashSum: 0, noCashSum: toMoySkladPrice(total) };
   const prepaidAmount = roundMoney(Math.min(asNumber(calculation.cashPrepayment), total));
   const cashSum = isCashPrepaymentMethod(calculation.prepaymentMethodName) ? prepaidAmount : 0;
@@ -4083,6 +4099,7 @@ async function updateReportSalePositionPrice(payload: JsonRecord) {
   salesReportCache.clear();
   reconciliationListCache.clear();
   reconciliationDetailsCache.clear();
+  publicReconciliationCache.clear();
   return {
     document: {
       id: documentId,
@@ -4169,6 +4186,9 @@ async function createReportReturn(payload: JsonRecord) {
   const returnAmount = fromMoySkladPrice(created.sum) || fallbackReturnAmount;
   const returnPrice = fromMoySkladPrice(position.price);
   const originalDocumentName = asString(original.name);
+  reconciliationListCache.clear();
+  reconciliationDetailsCache.clear();
+  publicReconciliationCache.clear();
   return {
     document: {
       id: asString(created.id),
@@ -4580,6 +4600,7 @@ function buildReconciliationAct(
   customerName: string,
   documents: ReconciliationDocument[],
   payments: Array<ReturnType<typeof mapReconciliationPayment>>,
+  returns: ReconciliationDocument[] = [],
 ) {
   const documentRows = documents.map((document) => ({
     id: `doc:${document.id}`,
@@ -4595,7 +4616,15 @@ function buildReconciliationAct(
     debit: 0,
     credit: roundMoney(payment.amount),
   }));
-  const rows = [...documentRows, ...paymentRows].sort((left, right) => new Date(left.moment).getTime() - new Date(right.moment).getTime());
+  const returnRows = returns.map((document) => ({
+    id: `return:${document.id}`,
+    moment: document.moment,
+    operation: `${document.typeLabel} (${new Intl.DateTimeFormat("ru-RU", { dateStyle: "short" }).format(new Date(document.moment))}, № ${document.name})${document.exchangeRate > 1 ? ` · ${formatMoney(document.sourceAmount)} ${document.currencyIsoCode} × ${document.exchangeRate}` : ""}`,
+    debit: 0,
+    credit: roundMoney(document.amount),
+  }));
+  const rows = [...documentRows, ...paymentRows, ...returnRows]
+    .sort((left, right) => new Date(left.moment).getTime() - new Date(right.moment).getTime());
   const totals = rows.reduce((sum, row) => ({
     debit: roundMoney(sum.debit + row.debit),
     credit: roundMoney(sum.credit + row.credit),
@@ -4707,6 +4736,137 @@ async function getReconciliationDebtorDetails(id: string, url: URL) {
   return result;
 }
 
+function mapPublicReconciliationDocument(document: ReconciliationDocument) {
+  return {
+    id: document.id,
+    name: document.name,
+    type: document.type,
+    typeLabel: document.typeLabel,
+    moment: document.moment,
+    amount: document.amount,
+    paid: document.paid,
+    unpaid: document.unpaid,
+    sourceAmount: document.sourceAmount,
+    currencyIsoCode: document.currencyIsoCode,
+    currencyName: document.currencyName,
+    exchangeRate: document.exchangeRate,
+    organizationName: document.organizationName,
+    storeName: document.storeName,
+    paymentType: document.paymentType,
+    comment: document.comment,
+    products: document.products.map((product) => ({
+      code: product.code,
+      name: product.name,
+      quantity: product.quantity,
+      price: product.price,
+      amount: product.sum,
+      currencyIsoCode: product.currencyIsoCode,
+      exchangeRate: product.exchangeRate,
+    })),
+  };
+}
+
+async function getPublicReconciliationDetails(share: ReconciliationShare) {
+  const dateFrom = normalizeReportDate(share.dateFrom || "2020-01-01", "from");
+  const currentDate = new Date().toISOString().slice(0, 10);
+  const dateTo = normalizeReportDate(currentDate, "to");
+  const cacheKey = [share.id, dateFrom, dateTo].join("|");
+  const cached = publicReconciliationCache.get(cacheKey);
+  if (cached && Date.now() - cached.createdAt <= RECONCILIATION_DETAILS_CACHE_TTL_MS) {
+    return cached.value;
+  }
+
+  const customerHref = `${MOYSKLAD_BASE_URL}/entity/counterparty/${encodeURIComponent(share.counterpartyId)}`;
+  const currenciesByHref = await getMoySkladAccountingCurrencies().catch(() => new Map<string, AccountingCurrency>());
+  const retailRows = await loadMoySkladDocuments("retaildemand", dateFrom, dateTo, { filterAgentHref: customerHref });
+  await sleep(120);
+  const demandRows = await loadMoySkladDocuments("demand", dateFrom, dateTo, { filterAgentHref: customerHref });
+  await sleep(120);
+  const retailReturnRows = await loadMoySkladDocuments("retailsalesreturn", dateFrom, dateTo, { filterAgentHref: customerHref });
+  await sleep(120);
+  const returnRows = await loadMoySkladDocuments("salesreturn", dateFrom, dateTo, { filterAgentHref: customerHref });
+
+  const documents = [
+    ...retailRows.map((row) => mapMoySkladReconciliationDocument(row, "retaildemand", currenciesByHref)),
+    ...demandRows.map((row) => mapMoySkladReconciliationDocument(row, "demand", currenciesByHref)),
+  ].sort((left, right) => new Date(right.moment).getTime() - new Date(left.moment).getTime());
+  const returns = [
+    ...retailReturnRows.map((row) => mapMoySkladReconciliationDocument(row, "retailsalesreturn", currenciesByHref)),
+    ...returnRows.map((row) => mapMoySkladReconciliationDocument(row, "salesreturn", currenciesByHref)),
+  ].sort((left, right) => new Date(right.moment).getTime() - new Date(left.moment).getTime());
+  if (!documents.length && !returns.length) throw new Response("По контрагенту не найдены документы.", { status: 404 });
+
+  const paymentRows = await moyskladRows("/entity/paymentin", {
+    limit: "1000",
+    order: "moment,desc",
+    filter: [`agent=${customerHref}`, `moment>=${dateFrom}`, `moment<=${dateTo}`].join(";"),
+    expand: "agent,organization",
+  }).catch(() => []);
+  const payments = paymentRows.map((row) => mapReconciliationPayment(row, currenciesByHref));
+  const source = documents[0] || returns[0];
+  const customerName = source?.customerName || share.counterpartyName || "Контрагент";
+  const debtDocuments = documents.filter((document) => document.unpaid > 0);
+  const act = buildReconciliationAct(customerName, debtDocuments, payments, returns);
+  const totalReturned = roundMoney(returns.reduce((sum, document) => sum + document.amount, 0));
+  const result = {
+    companyName: asString(process.env.RECONCILIATION_COMPANY_NAME, "Ordo CRM"),
+    generatedAt: new Date().toISOString(),
+    expiresAt: share.expiresAt,
+    period: { dateFrom: share.dateFrom || "2020-01-01", dateTo: currentDate },
+    debtor: {
+      id: share.counterpartyId,
+      name: customerName,
+      customerType: source?.customerType || "individual",
+      customerTypeLabel: source?.customerTypeLabel || "Клиент",
+      phone: source?.customerPhone || "",
+      inn: source?.customerInn || "",
+      actualAddress: source?.customerAddress || "",
+    },
+    totals: {
+      amount: act.totals.debit,
+      paid: roundMoney(payments.reduce((sum, payment) => sum + payment.amount, 0)),
+      returned: totalReturned,
+      debt: roundMoney(Math.max(0, act.totals.saldo)),
+      documents: documents.length,
+      payments: payments.length,
+      returns: returns.length,
+    },
+    documents: documents.map(mapPublicReconciliationDocument),
+    payments: payments.map((payment) => ({
+      id: payment.id,
+      name: payment.name,
+      moment: payment.moment,
+      amount: payment.amount,
+      sourceAmount: payment.sourceAmount,
+      currencyIsoCode: payment.currencyIsoCode,
+      currencyName: payment.currencyName,
+      exchangeRate: payment.exchangeRate,
+      organizationName: payment.organizationName,
+      description: payment.description,
+    })),
+    returns: returns.map(mapPublicReconciliationDocument),
+    act,
+    paymentQr: {
+      url: asString(process.env.RECONCILIATION_PAYMENT_QR_URL),
+      label: asString(process.env.RECONCILIATION_PAYMENT_QR_LABEL, "QR для оплаты"),
+    },
+  } satisfies JsonRecord;
+  publicReconciliationCache.set(cacheKey, { createdAt: Date.now(), value: result });
+  return result;
+}
+
+async function getPublicReconciliationDetailsDeduplicated(share: ReconciliationShare) {
+  const existing = publicReconciliationRequestCache.get(share.id);
+  if (existing) return existing;
+  const request = getPublicReconciliationDetails(share);
+  publicReconciliationRequestCache.set(share.id, request);
+  try {
+    return await request;
+  } finally {
+    publicReconciliationRequestCache.delete(share.id);
+  }
+}
+
 async function createReconciliationIncomingPayment(id: string, input: JsonRecord, url: URL) {
   if (!id) throw new Response("Не указан контрагент для входящего платежа.", { status: 400 });
   const sourceAmount = roundMoney(asNumber(input.amount));
@@ -4742,6 +4902,7 @@ async function createReconciliationIncomingPayment(id: string, input: JsonRecord
 
   reconciliationListCache.clear();
   reconciliationDetailsCache.clear();
+  publicReconciliationCache.clear();
   return {
     payment: {
       id: payment.id,
@@ -6950,7 +7111,11 @@ async function getProductCatalogProducts(payload: JsonRecord): Promise<ProductCa
     const selectedPrice = normalizedRequestedPriceType
       ? priceOptions.find((option) => normalizeEmployeeKey(option.name) === normalizedRequestedPriceType)
       : priceOptions.find((option) => normalizeEmployeeKey(option.name).includes(preferredPriceType)) || priceOptions[0];
-    const selectedPriceValue = selectedPrice?.value ?? (normalizedRequestedPriceType ? 0 : getProductSalePrice(product) || fallbackPrice);
+    const useSavedPrice = payload.useSavedPrices === true;
+    const savedPrice = asNumber(fallback.catalogPriceSnapshot);
+    const selectedPriceValue = useSavedPrice
+      ? savedPrice
+      : selectedPrice?.value ?? (normalizedRequestedPriceType ? 0 : getProductSalePrice(product) || fallbackPrice);
 
     return {
       name: asString(product.name, asString(fallback.name, "Товар")),
@@ -6959,8 +7124,8 @@ async function getProductCatalogProducts(payload: JsonRecord): Promise<ProductCa
       folderName: asString(asRecord(product.productFolder).name),
       description: asString(product.description),
       price: selectedPriceValue,
-      priceLabel: requestedPriceType || selectedPrice?.name || "Цена",
-      priceCurrency: selectedPrice?.currency || "KGS",
+      priceLabel: useSavedPrice ? asString(fallback.catalogPriceLabelSnapshot, "Цена") : requestedPriceType || selectedPrice?.name || "Цена",
+      priceCurrency: useSavedPrice ? asString(fallback.catalogPriceCurrencySnapshot, "KGS") : selectedPrice?.currency || "KGS",
       priceAvailable: selectedPriceValue > 0,
       characteristics,
       imageDataUrls,
@@ -6980,12 +7145,26 @@ async function createProductCatalogPrintable(payload: JsonRecord) {
     title,
     subtitle,
     showPrices: payload.showPrices !== false,
-    createdAt: new Date(),
+    createdAt: Number.isNaN(Date.parse(asString(payload.createdAt))) ? new Date() : new Date(asString(payload.createdAt)),
     companyLogoDataUrl,
     partnerLogoDataUrl,
     products,
   });
-  return renderHtmlToPrintableFile(html, "katalog-belek-tehnika", 60_000);
+  const printable = await renderHtmlToPrintableFile(html, "katalog-belek-tehnika", 60_000);
+  const sourceItems = Array.isArray(payload.items) ? payload.items.map(asRecord) : [];
+  return {
+    ...printable,
+    historyPayload: {
+      ...payload,
+      useSavedPrices: true,
+      items: sourceItems.map((item, index) => ({
+        ...item,
+        catalogPriceSnapshot: products[index]?.price || 0,
+        catalogPriceLabelSnapshot: products[index]?.priceLabel || "Цена",
+        catalogPriceCurrencySnapshot: products[index]?.priceCurrency || "KGS",
+      })),
+    } satisfies JsonRecord,
+  };
 }
 
 async function getCommercialProposalProducts(payload: JsonRecord) {
@@ -7503,6 +7682,38 @@ function isTrustedSuperAdminPost(request: NextRequest) {
   } catch {
     return false;
   }
+}
+
+function getPublicAppOrigin(request: NextRequest) {
+  const configuredOrigins = [
+    process.env.ORDO_PUBLIC_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.RENDER_EXTERNAL_URL,
+  ];
+
+  for (const configuredOrigin of configuredOrigins) {
+    const value = String(configuredOrigin || "").trim();
+    if (!value) continue;
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.origin;
+    } catch {
+      // Ignore an invalid optional environment value and use proxy headers.
+    }
+  }
+
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (forwardedHost) {
+    const protocol = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : "https";
+    try {
+      return new URL(`${protocol}://${forwardedHost}`).origin;
+    } catch {
+      // Fall back to the origin resolved by Next.js.
+    }
+  }
+
+  return request.nextUrl.origin;
 }
 
 async function handleSuperAdmin(request: NextRequest, parts: string[]) {
@@ -8245,6 +8456,15 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   try {
     if (root === "status") return json({ ok: true, service: "ordo-crm-next" });
     if (root === "super-admin") return handleSuperAdmin(request, parts);
+    if (root === "public-reconciliation" && parts[1] && request.method === "GET") {
+      const share = await getReconciliationShareByToken(parts[1]);
+      if (!share) return error(404, "Ссылка на акт сверки не найдена, отключена или истекла.");
+      const response = json(await getPublicReconciliationDetailsDeduplicated(share));
+      response.headers.set("Cache-Control", "no-store, private");
+      response.headers.set("Referrer-Policy", "no-referrer");
+      response.headers.set("X-Content-Type-Options", "nosniff");
+      return response;
+    }
     const data = await readData();
     if (root === "crm") return handleCrm(request, parts, data);
     if (root === "bot" && parts[1] === "products" && request.method === "GET") {
@@ -8301,7 +8521,9 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       return json(await triggerRetailFiscalizationSafely(document));
     }
     if (root === "payment-types" && request.method === "GET") {
-      return json({ paymentTypes: await getMoySkladCustomEntityOptions(String(process.env.MOYSKLAD_PAYMENT_TYPE_CUSTOM_ENTITY_ID || "").trim(), paymentTypes) });
+      const response = json({ paymentTypes: await getMoySkladCustomEntityOptions(String(process.env.MOYSKLAD_PAYMENT_TYPE_CUSTOM_ENTITY_ID || "").trim(), paymentTypes) });
+      response.headers.set("Cache-Control", "no-store, max-age=0");
+      return response;
     }
     if (root === "payment-types" && request.method === "POST") {
       requireAdmin(request, data);
@@ -8437,9 +8659,29 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     if (root === "attendance") return handleAttendance(request, parts, data);
     if (root === "loyalty") return handleLoyalty(request, parts);
     if (root === "reconciliation" && parts[1] === "debtors") {
-      requireUser(request, data);
+      const user = requireUser(request, data);
       if (parts[2] && parts[3] === "payments" && request.method === "POST") {
         return json(await createReconciliationIncomingPayment(parts[2], await body(request), url), 201);
+      }
+      if (parts[2] && parts[3] === "share" && request.method === "POST") {
+        const payload = await body(request);
+        const details = await getReconciliationDebtorDetails(parts[2], url);
+        const debtor = asRecord(details.debtor);
+        const share = await createReconciliationShare({
+          counterpartyId: parts[2],
+          counterpartyName: asString(debtor.name, "Контрагент"),
+          dateFrom: asString(payload.dateFrom, "2020-01-01"),
+          expiresInDays: asNumber(payload.expiresInDays, 30),
+          createdBy: user.id,
+        });
+        const publicPath = `/reconciliation/public/${share.token}`;
+        const publicUrl = new URL(publicPath, getPublicAppOrigin(request)).toString();
+        return json({
+          url: publicUrl,
+          path: publicPath,
+          expiresAt: share.expiresAt,
+          counterpartyName: share.counterpartyName,
+        }, 201);
       }
       const report = await getMoySkladReconciliation(url);
       if (parts[2]) {
@@ -8543,8 +8785,33 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     if (root === "accounting" && parts[1] === "supply-products") return json(await getAccountingSupplyProducts(url.searchParams.get("query") || url.searchParams.get("search") || ""));
     if (root === "accounting" && parts[1] === "price-formula") return json({ ok: true, updated: 0, failed: 0, results: [] });
     if (root === "product-catalog" && parts[1] === "pdf" && request.method === "POST") {
+      const user = await requireFreshUser(request, data);
+      const payload = await body(request);
+      payload.createdAt = new Date().toISOString();
+      const printable = await createProductCatalogPrintable(payload);
+      const history = await createProductCatalogHistory(printable.historyPayload, user.id)
+        .then((entry) => ({ entry, warning: "" }))
+        .catch((caught) => ({ entry: null, warning: caught instanceof Error ? caught.message : "История каталога не сохранена." }));
+      return new NextResponse(printable.content, {
+        status: 200,
+        headers: {
+          "Content-Type": printable.contentType,
+          "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(printable.fileName)}`,
+          "Cache-Control": "no-store",
+          "X-Product-Catalog-History-Id": history.entry?.id || "",
+          "X-Product-Catalog-History-Warning": encodeURIComponent(history.warning),
+        },
+      });
+    }
+    if (root === "product-catalog" && parts[1] === "history" && !parts[2] && request.method === "GET") {
+      requireUser(request, data);
+      return json({ history: await listProductCatalogHistory(Number(url.searchParams.get("limit")) || 100) });
+    }
+    if (root === "product-catalog" && parts[1] === "history" && parts[2] && parts[3] === "pdf" && request.method === "GET") {
       await requireFreshUser(request, data);
-      const printable = await createProductCatalogPrintable(await body(request));
+      const history = await getProductCatalogHistory(parts[2]);
+      if (!history) return error(404, "Каталог в истории не найден.");
+      const printable = await createProductCatalogPrintable(history.payload);
       return new NextResponse(printable.content, {
         status: 200,
         headers: {
@@ -8616,6 +8883,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     if (caught instanceof AttendanceRecordsStorageError) return error(caught.status, caught.message);
     if (caught instanceof AttendanceCalendarStorageError) return error(caught.status, caught.message);
     if (caught instanceof EmployeePaymentsStorageError) return error(caught.status, caught.message);
+    if (caught instanceof ReconciliationSharesStorageError) return error(caught.status, caught.message);
+    if (caught instanceof ProductCatalogHistoryStorageError) return error(caught.status, caught.message);
     return error(500, caught instanceof Error ? caught.message : "Internal server error");
   }
 

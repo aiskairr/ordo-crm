@@ -1,15 +1,35 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const MOYSKLAD_BASE_URL = "https://api.moysklad.ru/api/remap/1.2";
 const CODE_LENGTH = 5;
 const CODE_FORMAT = "00000";
-const REQUEST_INTERVAL_MS = 650;
+const REQUEST_INTERVAL_MS = 1100;
 const PAGE_LIMIT = 1000;
+const MAX_CODE_CONFLICT_RETRIES = 100;
 const applyChanges = process.argv.includes("--apply");
 const includeArchived = process.argv.includes("--include-archived");
 const resumeArgument = process.argv.find((argument) => argument.startsWith("--resume="));
-const resumePath = resumeArgument ? path.resolve(process.cwd(), resumeArgument.slice("--resume=".length)) : "";
+const resumeValue = resumeArgument ? resumeArgument.slice("--resume=".length).trim() : "";
+let resumePath = "";
+
+async function resolveResumePath() {
+  if (!resumeValue) return "";
+  if (resumeValue !== "latest") return path.resolve(process.cwd(), resumeValue);
+
+  const reportDirectory = path.join(process.cwd(), ".ordo-data", "product-code-migrations");
+  const files = await readdir(reportDirectory).catch((error) => {
+    if (error?.code === "ENOENT") return [];
+    throw error;
+  });
+  const latestReport = files
+    .filter((file) => file.startsWith("applied-") && file.endsWith(".json"))
+    .sort((left, right) => right.localeCompare(left))[0];
+  if (!latestReport) {
+    throw new Error("Не найден применённый отчёт для продолжения. Сначала запустите миграцию с --apply.");
+  }
+  return path.join(reportDirectory, latestReport);
+}
 
 function parseEnvLine(line) {
   const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
@@ -91,10 +111,12 @@ async function loadProductsByArchivedState(token, archived) {
 
 async function loadProducts(token) {
   const active = await loadProductsByArchivedState(token, false);
-  if (!includeArchived) return active;
   const archived = await loadProductsByArchivedState(token, true);
   const byId = new Map([...active, ...archived].map((product) => [String(product.id), product]));
-  return [...byId.values()];
+  return {
+    targets: includeArchived ? [...byId.values()] : active,
+    allProducts: [...byId.values()],
+  };
 }
 
 function generateCode(index) {
@@ -105,31 +127,82 @@ function generateCode(index) {
   return code;
 }
 
-function buildPlan(products) {
-  const occupiedCodes = new Set(products.map((product) => String(product.code || "").trim().toUpperCase()).filter(Boolean));
-  const assignedCodes = new Set();
+function normalizeCode(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
+function collectOccupiedCodes(products) {
+  return new Set(products.map((product) => normalizeCode(product.code)).filter(Boolean));
+}
+
+function createCodeAllocator(occupiedCodes, reservedCodes = new Set()) {
   let sequence = 0;
+  return () => {
+    let code = "";
+    do {
+      code = generateCode(sequence);
+      sequence += 1;
+    } while (occupiedCodes.has(code) || reservedCodes.has(code));
+    reservedCodes.add(code);
+    return code;
+  };
+}
+
+function buildPlan(products, occupiedCodes) {
+  const assignedCodes = new Set();
+  const allocateCode = createCodeAllocator(occupiedCodes, assignedCodes);
   return products
     .slice()
     .sort((left, right) => String(left.id).localeCompare(String(right.id)))
     .map((product) => {
-      let code = "";
-      do {
-        code = generateCode(sequence);
-        sequence += 1;
-      } while (occupiedCodes.has(code) || assignedCodes.has(code));
-      assignedCodes.add(code);
       return {
         id: String(product.id),
         href: String(product?.meta?.href || `${MOYSKLAD_BASE_URL}/entity/product/${product.id}`),
         name: String(product.name || "Без названия"),
         archived: Boolean(product.archived),
         oldCode: String(product.code || ""),
-        newCode: code,
+        newCode: allocateCode(),
         status: "pending",
         error: "",
       };
     });
+}
+
+function refreshPendingCodes(report, occupiedCodes) {
+  const pendingProducts = report.products.filter((product) => product.status !== "updated");
+  const reservedCodes = new Set();
+  let reassigned = 0;
+
+  for (const product of pendingProducts) {
+    product.status = "pending";
+    product.error = "";
+    const plannedCode = normalizeCode(product.newCode);
+    if (plannedCode && !occupiedCodes.has(plannedCode) && !reservedCodes.has(plannedCode)) {
+      product.newCode = plannedCode;
+      reservedCodes.add(plannedCode);
+      continue;
+    }
+    if (plannedCode) {
+      product.conflictingCodes = [...new Set([...(product.conflictingCodes || []), plannedCode])];
+    }
+    product.newCode = "";
+  }
+
+  const allocateCode = createCodeAllocator(occupiedCodes, reservedCodes);
+  for (const product of pendingProducts) {
+    if (product.newCode) continue;
+    product.newCode = allocateCode();
+    product.status = "pending";
+    product.error = "";
+    reassigned += 1;
+  }
+
+  return { reassigned, reservedCodes };
+}
+
+function isCodeConflict(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /уникальност[ьи].*code|code.*уникальност[ьи]|unique.*code|code.*unique/i.test(message);
 }
 
 async function saveReport(reportPath, report) {
@@ -138,12 +211,17 @@ async function saveReport(reportPath, report) {
 
 async function main() {
   await loadLocalEnv();
+  resumePath = await resolveResumePath();
   const token = String(process.env.MOYSKLAD_TOKEN || "").trim();
   if (!token) throw new Error("В .env.local не найден MOYSKLAD_TOKEN.");
   if (resumePath && !applyChanges) throw new Error("Для продолжения добавьте флаг --apply.");
 
   console.log(`Режим: ${applyChanges ? "ИЗМЕНЕНИЕ КОДОВ" : "ПРЕДПРОСМОТР"}`);
   console.log(`Архивные товары: ${includeArchived ? "включены" : "не изменяются"}`);
+  const { targets, allProducts } = await loadProducts(token);
+  if (!targets.length) throw new Error("В МойСклад не найдены товары.");
+  const occupiedCodes = collectOccupiedCodes(allProducts);
+  console.log(`Проверено кодов: ${occupiedCodes.size} (активные и архивные товары)`);
   let report;
   let reportPath;
   if (resumePath) {
@@ -156,21 +234,24 @@ async function main() {
     }
     reportPath = resumePath;
     report.applied = true;
-    report.failed = report.products.filter((product) => product.status === "failed").length;
     report.completed = report.products.filter((product) => product.status === "updated").length;
+    const { reassigned } = refreshPendingCodes(report, occupiedCodes);
+    report.failed = 0;
+    report.reassignedAt = new Date().toISOString();
+    report.reassigned = Number(report.reassigned || 0) + reassigned;
     console.log(`Продолжаю отчёт: ${reportPath}`);
+    if (reassigned) console.log(`Конфликтующих кодов переназначено: ${reassigned}`);
+    await saveReport(reportPath, report);
   } else {
-    const products = await loadProducts(token);
-    if (!products.length) throw new Error("В МойСклад не найдены товары.");
     report = {
       createdAt: new Date().toISOString(),
       applied: applyChanges,
       includeArchived,
       format: CODE_FORMAT,
-      total: products.length,
+      total: targets.length,
       completed: 0,
       failed: 0,
-      products: buildPlan(products),
+      products: buildPlan(targets, occupiedCodes),
     };
     const reportDirectory = path.join(process.cwd(), ".ordo-data", "product-code-migrations");
     await mkdir(reportDirectory, { recursive: true });
@@ -188,21 +269,45 @@ async function main() {
     return;
   }
 
+  const reservedCodes = new Set(
+    report.products
+      .filter((product) => product.status !== "updated")
+      .map((product) => normalizeCode(product.newCode))
+      .filter(Boolean),
+  );
+  const allocateFallbackCode = createCodeAllocator(occupiedCodes, reservedCodes);
+
   for (let index = 0; index < report.products.length; index += 1) {
     const product = report.products[index];
     if (product.status === "updated") continue;
     if (product.status === "failed") report.failed -= 1;
-    try {
-      await moySkladRequest(token, product.href, {
-        method: "PUT",
-        body: JSON.stringify({ code: product.newCode }),
-      });
-      product.status = "updated";
-      report.completed += 1;
-    } catch (error) {
-      product.status = "failed";
-      product.error = error instanceof Error ? error.message : String(error);
-      report.failed += 1;
+    let conflictAttempts = 0;
+    while (product.status !== "updated") {
+      try {
+        await moySkladRequest(token, product.href, {
+          method: "PUT",
+          body: JSON.stringify({ code: product.newCode }),
+        });
+        product.status = "updated";
+        product.error = "";
+        occupiedCodes.add(normalizeCode(product.newCode));
+        report.completed += 1;
+      } catch (error) {
+        if (isCodeConflict(error) && conflictAttempts < MAX_CODE_CONFLICT_RETRIES) {
+          const conflictingCode = normalizeCode(product.newCode);
+          occupiedCodes.add(conflictingCode);
+          reservedCodes.delete(conflictingCode);
+          product.conflictingCodes = [...new Set([...(product.conflictingCodes || []), conflictingCode])];
+          product.newCode = allocateFallbackCode();
+          conflictAttempts += 1;
+          await saveReport(reportPath, report);
+          await sleep(REQUEST_INTERVAL_MS);
+          continue;
+        }
+        product.status = "failed";
+        product.error = error instanceof Error ? error.message : String(error);
+        report.failed += 1;
+      }
     }
     await saveReport(reportPath, report);
     process.stdout.write(`\rОбновлено: ${report.completed}/${report.total}; ошибок: ${report.failed}`);

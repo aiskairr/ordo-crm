@@ -17,7 +17,11 @@ export function SalesPage({ mode = "sales" }: { mode?: "sales" | "debt" }) {
   const sessionQuery = useQuery({ queryKey: ["crm-session"], queryFn: getSalesSession });
   const employeesQuery = useQuery({ queryKey: ["employees"], queryFn: getEmployees });
   const storesQuery = useQuery({ queryKey: ["retail-stores"], queryFn: getRetailStores });
-  const paymentTypesQuery = useQuery({ queryKey: ["payment-types"], queryFn: getPaymentTypes });
+  const paymentTypesQuery = useQuery({
+    queryKey: ["payment-types"],
+    queryFn: getPaymentTypes,
+    refetchOnMount: "always",
+  });
   const salesChannelsQuery = useQuery({ queryKey: ["sales-channels"], queryFn: getSalesChannels });
 
   const queries = [configQuery, sessionQuery, employeesQuery, storesQuery, paymentTypesQuery, salesChannelsQuery];

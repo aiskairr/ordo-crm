@@ -231,6 +231,52 @@
   gap: 10px;
 }
 
+.sharePanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: 10px;
+  border: 1px solid rgba(15, 159, 110, 0.28);
+  border-radius: 18px;
+  background: rgba(15, 159, 110, 0.08);
+  padding: 14px;
+}
+
+.sharePanel > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sharePanel span {
+  color: #526071;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.sharePanel input {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid rgba(15, 159, 110, 0.3);
+  border-radius: 11px;
+  background: #fff;
+  color: #182033;
+  padding: 0 11px;
+}
+
+.sharePanel a {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 12px;
+  background: #0f9f6e;
+  color: #fff;
+  font-weight: 900;
+  padding: 0 14px;
+}
+
 .paymentForm {
   display: grid;
   grid-template-columns: 150px 140px minmax(180px, 1fr) 180px auto;
@@ -398,7 +444,8 @@
   .loadState,
   .paymentForm,
   .detailsGrid,
-  .signatures {
+  .signatures,
+  .sharePanel {
     grid-template-columns: 1fr;
   }
 

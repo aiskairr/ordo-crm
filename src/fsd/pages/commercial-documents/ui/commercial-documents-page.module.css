@@ -586,6 +586,7 @@
   margin: 0;
 }
 
+
 .ordersRow span {
   line-height: 1.4;
   word-break: break-word;
@@ -696,4 +697,5 @@
   .wide {
     grid-column: auto;
   }
+
 }
