@@ -266,19 +266,12 @@ const permissions = [
   "sales",
   "debtSale",
   "deliveries",
-  "attendance",
   "reports",
   "bankCommissions",
   "reportProfit",
   "editDocumentPrices",
-  "expenses",
-  "payroll",
-  "commercialDocuments",
-  "reconciliation",
-  "whatsappBroadcast",
   "priceFormula",
   "customsCalculator",
-  "audit",
   "users",
   "about",
 ];
@@ -286,11 +279,11 @@ const permissions = [
 const rolePermissions: Record<CrmRole, string[]> = {
   admin: permissions,
   owner: permissions,
-  manager: ["sales", "debtSale", "deliveries", "attendance", "reports", "reportProfit", "editDocumentPrices", "expenses", "payroll", "commercialDocuments", "reconciliation", "whatsappBroadcast", "customsCalculator", "bankCommissions", "about"],
-  seller: ["sales", "debtSale", "deliveries", "attendance", "reports", "commercialDocuments", "about"],
-  logistics: ["sales", "debtSale", "deliveries", "attendance", "commercialDocuments", "about"],
-  accountant: ["attendance", "reports", "expenses", "payroll", "reconciliation", "priceFormula", "customsCalculator", "bankCommissions", "about"],
-  employee: ["attendance", "about"],
+  manager: ["sales", "debtSale", "deliveries", "reports", "reportProfit", "editDocumentPrices", "customsCalculator", "bankCommissions", "about"],
+  seller: ["sales", "debtSale", "deliveries", "reports", "about"],
+  logistics: ["sales", "debtSale", "deliveries", "about"],
+  accountant: ["reports", "priceFormula", "customsCalculator", "bankCommissions", "about"],
+  employee: ["about"],
 };
 
 const dataDir = process.env.ORDO_DATA_DIR || path.join(process.cwd(), ".ordo-data");
@@ -641,6 +634,9 @@ function formatMoney(value: unknown) {
 function toMoySkladPrice(value: number) {
   return Math.round(value * 100);
 }
+
+// Подарок пробивается за 1 сом (а не за 0), чтобы позиция не выглядела как бесплатная в МойСклад
+const GIFT_PRICE_SOM = 1;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -2540,11 +2536,18 @@ async function getProducts(search: string, storeHref = "", signal?: AbortSignal 
   const queries = getProductSearchQueries(normalizedSearch);
   const allRows: unknown[] = [];
   const seen = new Set<string>();
-  const remoteGroups = await Promise.all(queries.map((query) => moysklad("/entity/product", {
+  // Штрихкод (только цифры с сканера): ищем по полю штрихкода параллельно с обычным поиском
+  const isBarcodeQuery = /^\d{6,}$/.test(normalizedSearch);
+  const [remoteGroups, byBarcode] = await Promise.all([
+    Promise.all(queries.map((query) => moysklad("/entity/product", {
       limit: "20",
       search: query,
       expand: "productFolder",
-    }, { signal })));
+    }, { signal }))),
+    isBarcodeQuery
+      ? moysklad("/entity/assortment", { limit: "5", filter: `barcode=${normalizedSearch}`, expand: "productFolder" }, { signal }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
   for (const remote of remoteGroups) {
     const rows = Array.isArray(remote?.rows) ? remote.rows : [];
     for (const value of rows) {
@@ -2554,6 +2557,17 @@ async function getProducts(search: string, storeHref = "", signal?: AbortSignal 
       seen.add(href);
       allRows.push(value);
     }
+  }
+  // Совпадения по штрихкоду ставим первыми
+  if (isBarcodeQuery) {
+    const barcodeRows: unknown[] = [];
+    for (const value of Array.isArray(byBarcode?.rows) ? byBarcode.rows : []) {
+      const href = asString(asRecord(asRecord(value).meta).href);
+      if (!href || seen.has(href)) continue;
+      seen.add(href);
+      barcodeRows.push(value);
+    }
+    allRows.unshift(...barcodeRows);
   }
   const selectedRows = allRows.slice(0, 20);
   const productHrefs = selectedRows.map((value) => asString(asRecord(asRecord(value).meta).href));
@@ -2627,8 +2641,14 @@ function getProductBuyPrice(row: JsonRecord, currenciesByHref = new Map<string, 
   return roundMoney(isUsdCurrency(currency) ? rawCost * getReportUsdRate() : rawCost);
 }
 
+// МойСклад отдает href в отчетах с хвостом вида "?expand=supplier", а href товара без него.
+function stripHrefQuery(href: string) {
+  return href.split("?")[0];
+}
+
 async function getMoySkladProductStocks(productHrefs: string[], storeHref = "", signal?: AbortSignal | null) {
   if (!productHrefs.length) return [];
+  productHrefs = productHrefs.map(stripHrefQuery);
   const effectiveStoreHref = String(storeHref || getMoySkladEnvValue("STORE_HREF")).trim();
   if (!effectiveStoreHref) return productHrefs.map(() => 0);
 
@@ -2652,9 +2672,9 @@ async function getMoySkladProductStocks(productHrefs: string[], storeHref = "", 
     }, { signal });
     const rows = Array.isArray(payload?.rows) ? payload.rows.map(asRecord) : [];
     for (const row of rows) {
-      const productHref = asString(asRecord(row.meta).href || asRecord(asRecord(row.assortment).meta).href);
-      if (!productHref) continue;
-      stocks.set(productHref, asNumber(row.stock));
+      const rawHref = asString(asRecord(row.meta).href || asRecord(asRecord(row.assortment).meta).href);
+      if (!rawHref) continue;
+      stocks.set(stripHrefQuery(rawHref), asNumber(row.stock));
     }
     for (const productHref of missingHrefs) {
       const stock = stocks.get(productHref) ?? 0;
@@ -2754,7 +2774,7 @@ function getOrderItems(input: JsonRecord) {
 
   return rawItems.map((item, index) => {
     const isGift = item.isGift === true;
-    const productPrice = isGift ? 0 : toMoney(item.productPrice ?? item.price);
+    const productPrice = isGift ? GIFT_PRICE_SOM : toMoney(item.productPrice ?? item.price);
     const productCost = toMoney(item.productCost ?? item.cost ?? 0);
     const quantity = asNumber(item.quantity, 1);
     const assortmentHref = asString(item.assortmentHref ?? item.href);
@@ -2773,7 +2793,8 @@ function getOrderItems(input: JsonRecord) {
       productCost,
       isGift,
       quantity,
-      lineTotal: roundMoney(productPrice * quantity),
+      // Подарок не входит в сумму чека, в МойСклад он уходит с ценой GIFT_PRICE_SOM
+      lineTotal: isGift ? 0 : roundMoney(productPrice * quantity),
       costTotal: roundMoney(productCost * quantity),
     };
   });
@@ -3164,8 +3185,9 @@ async function getOrCreateCounterparty(token: string, input: JsonRecord) {
     ? legacyCustomerName
     : [customerLastName, customerFirstName].filter(Boolean).join(" ");
   if (!customerName) throw new Response("Укажите имя клиента.", { status: 400 });
-  if (!isLegalCustomer && (!customerFirstName || !customerLastName)) {
-    throw new Response("Укажите имя и фамилию клиента.", { status: 400 });
+  // Для физлица достаточно ФИО или одного имени: фамилия отдельным полем не нужна
+  if (!isLegalCustomer && !customerFirstName) {
+    throw new Response("Укажите ФИО или имя клиента.", { status: 400 });
   }
   const payload: JsonRecord = {
     name: customerName,
@@ -3810,6 +3832,8 @@ function mapMoySkladReportDocument(
   const paymentSync = calculateCurrentReportCommission(row, documentType, amount, storedCommission, paymentTypeMap);
   const commission = paymentSync.commission;
   const netProfit = roundMoney(amount - commission - costTotal);
+  // Сумма всех позиций: нужна, чтобы распределить комиссию банка по позициям пропорционально их сумме
+  const positionsTotal = positions.reduce((sum, position) => sum + roundMoney(convert(fromMoySkladPrice(position.price)) * asNumber(position.quantity)), 0);
   const products = positions.map((position: JsonRecord) => {
     const assortment = asRecord(position.assortment);
     const folder = asRecord(assortment.productFolder);
@@ -3830,7 +3854,13 @@ function mapMoySkladReportDocument(
       sourceSum: roundMoney(sourcePrice * quantity),
       currencyIsoCode: currency.isoCode || (usd ? "USD" : "KGS"),
       exchangeRate,
-      isGift: price <= 0,
+      isGift: price <= GIFT_PRICE_SOM,
+      // Прибыль по позиции: сумма позиции минус ее себестоимость минус ее доля банковской комиссии
+      profit: roundMoney(
+        price * quantity
+        - getReportPositionCostTotal(position, currenciesByHref)
+        - (positionsTotal > 0 ? commission * (price * quantity) / positionsTotal : 0),
+      ),
     };
   });
   return {
@@ -3910,10 +3940,10 @@ async function loadMoySkladDocuments(documentType: string, dateFrom: string, dat
   return rows;
 }
 
+// Прибыль видят только администраторы и владельцы
 function canViewReportProfit(user: CrmUser | null) {
   if (!user) return false;
-  if (["admin", "owner", "accountant"].includes(user.role)) return true;
-  return user.permissions.includes("reportProfit");
+  return ["admin", "owner"].includes(user.role);
 }
 
 function canEditReportSales(user: CrmUser | null) {
@@ -3954,7 +3984,8 @@ async function getMoySkladSalesReport(
   const dateFrom = normalizeReportDate(url.searchParams.get("dateFrom") || "", "from");
   const dateTo = normalizeReportDate(url.searchParams.get("dateTo") || "", "to");
   const requested = url.searchParams.get("documentType") || "";
-  const allowed = ["retaildemand", "demand", "retailsalesreturn", "salesreturn"];
+  // Отчетность: только розничные продажи и их возвраты (отгрузки и возвраты отгрузок не показываем)
+  const allowed = ["retaildemand", "retailsalesreturn"];
   const documentTypes = allowed.includes(requested) ? [requested] : allowed;
   const customerType = url.searchParams.get("customerType") || "";
   const search = (url.searchParams.get("search") || "").trim().toLowerCase();
@@ -4209,7 +4240,7 @@ async function createReportReturn(payload: JsonRecord) {
         price: returnPrice,
         quantity,
         lineTotal: returnAmount,
-        isGift: returnPrice <= 0,
+        isGift: returnPrice <= GIFT_PRICE_SOM,
       }],
       baseTotal: returnAmount,
       finalTotal: returnAmount,
@@ -8484,23 +8515,26 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     }
     if (root === "config") return json({ branches, filials: branches });
     if (root === "employees") {
-      const remote = await getAllMoySkladEmployeesRemote().catch(() => []);
+      // В продаже показываем только сотрудников, которые заведены в системе и не в архиве.
+      // Одно имя — одна строка в списке (дубликаты учетных записей объединяем).
+      const byName = new Map<string, { id: string; name: string; branches: string[] }>();
+      for (const user of data.users.filter((item) => item.active)) {
+        const key = normalizeEmployeeKey(user.name);
+        const existing = byName.get(key);
+        if (existing) {
+          existing.branches = [...new Set([...existing.branches, ...user.branches])];
+          continue;
+        }
+        byName.set(key, { id: user.id, name: user.name, branches: [...user.branches] });
+      }
       return json({
-        employees: remote.length
-          ? remote.map((item) => ({
-              id: item.href || item.id,
-              href: item.href || item.id,
-              name: item.name,
-              branchKey: item.branchIds[0] || "",
-              branches: item.branchIds,
-            }))
-          : data.users.filter((user) => user.active).map((user) => ({
-              id: user.id,
-              name: user.name,
-              href: user.id,
-              branchKey: user.branches[0] || "",
-              branches: user.branches,
-            })),
+        employees: [...byName.values()].map((user) => ({
+          id: user.id,
+          name: user.name,
+          href: user.id,
+          branchKey: user.branches[0] || "",
+          branches: user.branches,
+        })),
       });
     }
     if (root === "retail-stores" || root === "stores") {

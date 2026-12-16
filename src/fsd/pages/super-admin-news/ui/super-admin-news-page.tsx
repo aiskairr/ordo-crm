@@ -99,10 +99,10 @@ export function SuperAdminNewsPage() {
             </div>
             <div className={styles.actions}>
               <button type="button" onClick={() => togglePublished(item)} disabled={updateNews.isPending}>{item.published ? "Снять" : "Опубликовать"}</button>
-              <button type="button" onClick={() => openEdit(item)} aria-label="Редактировать"><Edit3 size={17} /></button>
+              <button type="button" onClick={() => openEdit(item)} aria-label="Редактировать" title="Редактировать"><Edit3 size={17} /></button>
               <button type="button" className={styles.delete} onClick={() => {
                 if (window.confirm(`Удалить новость «${item.title}»?`)) deleteNews.mutate(item.id);
-              }} disabled={deleteNews.isPending} aria-label="Удалить"><Trash2 size={17} /></button>
+              }} disabled={deleteNews.isPending} aria-label="Удалить" title="Удалить"><Trash2 size={17} /></button>
             </div>
           </article>
         ))}

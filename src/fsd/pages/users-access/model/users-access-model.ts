@@ -10,19 +10,12 @@ export const PERMISSIONS = {
   sales: "Продажи",
   debtSale: "Продажа в долг",
   deliveries: "Доставки",
-  attendance: "Посещаемость",
   reports: "Отчетность",
   bankCommissions: "Банковские комиссии",
   reportProfit: "Показывать прибыль в отчетности",
   editDocumentPrices: "Возможность менять цены документа",
-  expenses: "Расходы",
-  payroll: "Зарплаты",
-  commercialDocuments: "Счета юрлицам",
-  reconciliation: "Акт сверки",
-  whatsappBroadcast: "WhatsApp рассылка",
   priceFormula: "Расчет цен",
   customsCalculator: "Калькулятор таможни",
-  audit: "Журнал действий",
   users: "Сотрудники и доступ",
   about: "О системе",
 } as const;
@@ -33,11 +26,11 @@ export type BranchKey = keyof typeof BRANCHES;
 export const ROLE_DEFAULT_PERMISSIONS: Record<CrmRole, PermissionKey[]> = {
   admin: Object.keys(PERMISSIONS) as PermissionKey[],
   owner: Object.keys(PERMISSIONS) as PermissionKey[],
-  manager: ["sales", "debtSale", "deliveries", "attendance", "reports", "reportProfit", "editDocumentPrices", "expenses", "payroll", "commercialDocuments", "reconciliation", "whatsappBroadcast", "customsCalculator", "bankCommissions", "about"],
-  seller: ["sales", "debtSale", "deliveries", "attendance", "reports", "commercialDocuments", "about"],
-  logistics: ["sales", "debtSale", "deliveries", "attendance", "commercialDocuments", "about"],
-  accountant: ["attendance", "reports", "expenses", "payroll", "reconciliation", "priceFormula", "customsCalculator", "bankCommissions", "about"],
-  employee: ["attendance", "about"],
+  manager: ["sales", "debtSale", "deliveries", "reports", "reportProfit", "editDocumentPrices", "customsCalculator", "bankCommissions", "about"],
+  seller: ["sales", "debtSale", "deliveries", "reports", "about"],
+  logistics: ["sales", "debtSale", "deliveries", "about"],
+  accountant: ["reports", "priceFormula", "customsCalculator", "bankCommissions", "about"],
+  employee: ["about"],
 };
 
 const ADMIN_ROLES: CrmRole[] = ["admin", "owner"];

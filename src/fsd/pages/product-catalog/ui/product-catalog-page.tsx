@@ -316,9 +316,9 @@ export function ProductCatalogPage() {
                       <span>{product.code ? `Код ${product.code}` : "Без кода"} · {formatMoney(getCatalogPrice(product, priceTypeName).value)} {formatCurrency(getCatalogPrice(product, priceTypeName).currency)}</span>
                     </div>
                     <div className={styles.itemActions}>
-                      <button type="button" onClick={() => setSelectedProducts((current) => moveCatalogProduct(current, index, -1))} disabled={index === 0} aria-label="Поднять товар"><ArrowUp size={18} /></button>
-                      <button type="button" onClick={() => setSelectedProducts((current) => moveCatalogProduct(current, index, 1))} disabled={index === selectedProducts.length - 1} aria-label="Опустить товар"><ArrowDown size={18} /></button>
-                      <button className={styles.removeButton} type="button" onClick={() => setSelectedProducts((current) => current.filter((item) => item.href !== product.href))} aria-label="Удалить товар"><Trash2 size={18} /></button>
+                      <button type="button" onClick={() => setSelectedProducts((current) => moveCatalogProduct(current, index, -1))} disabled={index === 0} aria-label="Поднять товар" title="Поднять товар"><ArrowUp size={18} /></button>
+                      <button type="button" onClick={() => setSelectedProducts((current) => moveCatalogProduct(current, index, 1))} disabled={index === selectedProducts.length - 1} aria-label="Опустить товар" title="Опустить товар"><ArrowDown size={18} /></button>
+                      <button className={styles.removeButton} type="button" onClick={() => setSelectedProducts((current) => current.filter((item) => item.href !== product.href))} aria-label="Удалить товар" title="Удалить товар"><Trash2 size={18} /></button>
                     </div>
                   </article>
                 ))}

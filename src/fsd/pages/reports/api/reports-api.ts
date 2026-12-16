@@ -26,6 +26,7 @@ export type ReportProduct = {
   isGift: boolean;
   categoryName?: string;
   categoryPath?: string;
+  profit?: number;
 };
 
 export type ReportRow = {
@@ -184,6 +185,7 @@ function normalizeProduct(value: unknown): ReportProduct {
     isGift: record.isGift === true || record.is_gift === true,
     categoryName: asString(record.categoryName ?? record.category_name),
     categoryPath: asString(record.categoryPath ?? record.category_path),
+    profit: record.profit === undefined ? undefined : asNumber(record.profit),
   };
 }
 

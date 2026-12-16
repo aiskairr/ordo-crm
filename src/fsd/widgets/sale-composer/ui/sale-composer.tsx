@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Camera, CreditCard, ImagePlus, LoaderCircle, PackagePlus, ReceiptText, Search, Truck, Trash2, UserRound, X } from "lucide-react";
+import { Camera, CreditCard, ImagePlus, LoaderCircle, PackagePlus, ReceiptText, ScanBarcode, Search, Truck, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Customer } from "@/src/fsd/entities/customer";
 import type { Product } from "@/src/fsd/entities/product";
@@ -11,6 +11,8 @@ import { ClearableNumberInput } from "@/src/fsd/shared/ui/clearable-number-input
 import { getErrorText } from "@/src/fsd/shared/lib/errors";
 import { sortByRussianName } from "@/src/fsd/shared/lib/sort-by-name";
 import { isCashPaymentName } from "@/src/fsd/shared/lib/payment-type";
+import { KG_PHONE_PREFIX, formatKgPhone, isCompleteKgPhone } from "@/src/fsd/shared/lib/phone";
+import { readLocalUiSettings } from "@/src/fsd/widgets/app-shell/model/ui-settings";
 import { printSalesReceipt, type SalesReceiptData } from "@/src/fsd/features/print-sales-receipt";
 import type { CurrentSalesUser, PaymentTypeOption, RetailStore, SalesConfig, SelectOption } from "@/src/fsd/pages/sales/api/sales-api";
 import { calculateSale, createOrder, getCustomers, getProducts } from "@/src/fsd/pages/sales/api/sales-api";
@@ -126,8 +128,7 @@ type SalesDraft = {
   customerMode: CustomerMode;
   customerHref: string;
   customerName: string;
-  customerFirstName: string;
-  customerLastName: string;
+  customerFullName: string;
   customerType: "individual" | "entrepreneur" | "legal";
   customerPhone: string;
   deliveryPhoneSecondary: string;
@@ -165,8 +166,7 @@ const emptyDraft: SalesDraft = {
   customerMode: "retail",
   customerHref: "",
   customerName: "",
-  customerFirstName: "",
-  customerLastName: "",
+  customerFullName: "",
   customerType: "individual",
   customerPhone: "",
   deliveryPhoneSecondary: "",
@@ -205,7 +205,7 @@ function parseDraftMoney(value: string) {
 
 function getDraftCustomerName(draft: SalesDraft) {
   if (draft.customerMode !== "new") return draft.customerName.trim();
-  return [draft.customerLastName.trim(), draft.customerFirstName.trim()].filter(Boolean).join(" ");
+  return draft.customerFullName.trim();
 }
 
 function normalizeCreatedOrderResult(
@@ -431,6 +431,8 @@ export function SaleComposer({
     return loaded;
   });
   const [productQuery, setProductQuery] = useState("");
+  const [cameraScanOpen, setCameraScanOpen] = useState(false);
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const [productResults, setProductResults] = useState<Product[]>([]);
   const [isProductSearching, setIsProductSearching] = useState(false);
   const [customerQuery, setCustomerQuery] = useState("");
@@ -643,12 +645,20 @@ export function SaleComposer({
       submissionRequestKeyRef.current = null;
       setConfirmModal(null);
       const created = result as CreatedOrderResult;
-      setSuccessModal(normalizeCreatedOrderResult(
+      const receipt = normalizeCreatedOrderResult(
         created,
         draft,
         selectedEmployee?.name || currentUser?.name || "",
         selectedStore?.name || branches[draft.branchKey],
-      ));
+      );
+      setSuccessModal(receipt);
+      if (readLocalUiSettings().autoPrintReceipt) {
+        try {
+          printSalesReceipt(receipt);
+        } catch (error) {
+          showToast({ tone: "error", title: "Не удалось открыть печать", description: getErrorText(error) });
+        }
+      }
       showToast({
         tone: "success",
         title: "Документ создан",
@@ -757,6 +767,77 @@ export function SaleComposer({
     changeProductQuery("");
   };
 
+  // Штрихкод (с USB-сканера или камеры): находим товар по коду и сразу добавляем в продажу
+  const scanBarcode = (code: string) => {
+    const value = code.trim();
+    if (!value) return;
+    void getProducts(value, selectedStore?.storeHref ?? "", branchName)
+      .then((products) => {
+        const match = products.find((product) => product.barcode === value || product.code === value)
+          ?? (products.length === 1 ? products[0] : undefined);
+        if (match) {
+          addProduct(match);
+          changeProductQuery("");
+        } else {
+          showToast({ tone: "error", title: "Товар не найден", description: `Штрихкод ${value}` });
+        }
+      })
+      .catch((error) => showToast({ tone: "error", title: "Не удалось найти товар", description: getErrorText(error) }));
+  };
+
+  // Сканирование камерой: BarcodeDetector доступен в Chrome и на Android; при закрытии камера выключается
+  useEffect(() => {
+    if (!cameraScanOpen) return;
+    type Detector = { detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> };
+    const DetectorCtor = (window as unknown as { BarcodeDetector?: new (options: { formats: string[] }) => Detector }).BarcodeDetector;
+    if (!DetectorCtor || !navigator.mediaDevices?.getUserMedia) return;
+    let stream: MediaStream | null = null;
+    let timer: number | undefined;
+    let stopped = false;
+    const detector = new DetectorCtor({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "qr_code"] });
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+      .then((media) => {
+        if (stopped) {
+          media.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = media;
+        if (cameraVideoRef.current) cameraVideoRef.current.srcObject = media;
+        timer = window.setInterval(() => {
+          const video = cameraVideoRef.current;
+          if (!video || video.readyState < 2) return;
+          void detector.detect(video).then((codes) => {
+            const code = codes[0]?.rawValue;
+            if (!code || stopped) return;
+            stopped = true;
+            setCameraScanOpen(false);
+            scanBarcode(code);
+          }).catch(() => undefined);
+        }, 500);
+      })
+      .catch((error) => {
+        setCameraScanOpen(false);
+        showToast({ tone: "error", title: "Не удалось открыть камеру", description: getErrorText(error) });
+      });
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearInterval(timer);
+      stream?.getTracks().forEach((track) => track.stop());
+    };
+    // scanBarcode меняется при каждом рендере, поэтому запускаем сканирование только при открытии окна
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraScanOpen]);
+
+  const handleProductKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // USB-сканер вводит код как клавиатура и нажимает Enter: если введены цифры штрихкода, добавляем товар сразу
+    if (event.key !== "Enter") return;
+    const value = productQuery.trim();
+    if (/^\d{6,}$/.test(value)) {
+      event.preventDefault();
+      scanBarcode(value);
+    }
+  };
+
   const updateItem = <K extends keyof OrderItem>(localId: string, field: K, value: OrderItem[K]) => {
     setDraft((current) => ({
       ...current,
@@ -807,8 +888,8 @@ export function SaleComposer({
     customerMode: draft.customerMode,
     customerHref: selectedCustomer?.href || draft.customerHref,
     customerName: getDraftCustomerName(draft),
-    customerFirstName: draft.customerFirstName.trim(),
-    customerLastName: draft.customerLastName.trim(),
+    customerFirstName: draft.customerFullName.trim(),
+    customerLastName: "",
     customerType: draft.customerMode === "new" ? "individual" : draft.customerType,
     customerPhone: draft.customerPhone.trim(),
     customerAddress: (draft.customerAddress || draft.deliveryAddress).trim(),
@@ -859,8 +940,8 @@ export function SaleComposer({
     }
     if (!receiptFiles.length && !receiptPhotoOptional) throw new Error("Добавьте фотографию чека.");
     if (mode === "debt" && draft.customerMode === "retail") throw new Error("Для продажи в долг выберите нового или старого клиента.");
-    if (draft.customerMode === "new" && (!draft.customerFirstName.trim() || !draft.customerLastName.trim() || !draft.customerPhone.trim())) {
-      throw new Error("Введите имя, фамилию и телефон клиента.");
+    if (draft.customerMode === "new" && (!draft.customerFullName.trim() || !isCompleteKgPhone(draft.customerPhone))) {
+      throw new Error("Введите ФИО клиента и телефон в формате +996 XXX XXX XXX.");
     }
     if (draft.customerMode === "existing" && !draft.customerHref) throw new Error("Выберите существующего клиента.");
     if (draft.deliveryEnabled && (!draft.deliveryDate || !draft.deliveryTime || !draft.deliveryAddress.trim())) throw new Error("Заполните дату, время и адрес доставки.");
@@ -1017,9 +1098,38 @@ export function SaleComposer({
         <h2>Товары</h2>
         <div className={styles.searchLine}>
           <Search size={18} />
-          <input value={productQuery} onChange={(event) => changeProductQuery(event.target.value)} placeholder="Поиск по названию, SKU или штрихкоду" />
+          <input
+            value={productQuery}
+            onChange={(event) => changeProductQuery(event.target.value)}
+            onKeyDown={handleProductKeyDown}
+            placeholder="Название, SKU или штрихкод (сканер)"
+          />
           {isProductSearching ? <span>Ищу...</span> : null}
+          <button
+            type="button"
+            aria-label="Сканировать камерой"
+            title="Сканировать камерой"
+            onClick={() => {
+              const supported = Boolean((window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector) && Boolean(navigator.mediaDevices?.getUserMedia);
+              if (!supported) {
+                showToast({ tone: "error", title: "Камера недоступна", description: "Сканирование камерой работает в Chrome или на Android. Для сканирования используйте USB-сканер." });
+                return;
+              }
+              setCameraScanOpen(true);
+            }}
+          >
+            <ScanBarcode size={18} />
+          </button>
         </div>
+        {cameraScanOpen ? (
+          <div className={styles.successOverlay} role="presentation" onMouseDown={() => setCameraScanOpen(false)}>
+            <section className={styles.successModal} role="dialog" aria-label="Сканирование штрихкода" onMouseDown={(event) => event.stopPropagation()}>
+              <video ref={cameraVideoRef} playsInline muted style={{ width: "100%", borderRadius: 12 }} />
+              <p>Наведите камеру на штрихкод товара.</p>
+              <button type="button" onClick={() => setCameraScanOpen(false)}>Закрыть</button>
+            </section>
+          </div>
+        ) : null}
         {productQuery.trim().length >= 2 && productResults.length ? (
           <div className={styles.results}>
             {productResults.slice(0, 12).map((product) => (
@@ -1228,6 +1338,7 @@ export function SaleComposer({
                     onClick={() => removePaymentPart(part.localId)}
                     disabled={draft.paymentParts.length <= 2}
                     aria-label="Удалить способ оплаты"
+                    title="Удалить способ оплаты"
                   >
                     <Trash2 size={16} />
                   </button>
@@ -1307,26 +1418,25 @@ export function SaleComposer({
         {draft.customerMode === "new" ? (
           <div className={styles.formGrid}>
             <label>
-              Фамилия <span aria-hidden="true">*</span>
+              ФИО <span aria-hidden="true">*</span>
               <input
-                value={draft.customerLastName}
-                onChange={(event) => updateDraft("customerLastName", event.target.value)}
-                autoComplete="family-name"
-                required
-              />
-            </label>
-            <label>
-              Имя <span aria-hidden="true">*</span>
-              <input
-                value={draft.customerFirstName}
-                onChange={(event) => updateDraft("customerFirstName", event.target.value)}
-                autoComplete="given-name"
+                value={draft.customerFullName}
+                onChange={(event) => updateDraft("customerFullName", event.target.value)}
+                autoComplete="name"
+                placeholder="Фамилия Имя Отчество или только имя"
                 required
               />
             </label>
             <label>
               Телефон <span aria-hidden="true">*</span>
-              <input value={draft.customerPhone} onChange={(event) => updateDraft("customerPhone", event.target.value)} />
+              <input
+                type="tel"
+                inputMode="tel"
+                value={draft.customerPhone || KG_PHONE_PREFIX}
+                onChange={(event) => updateDraft("customerPhone", formatKgPhone(event.target.value))}
+                placeholder="+996 XXX XXX XXX"
+                required
+              />
             </label>
             <label>
               Адрес клиента
@@ -1341,7 +1451,7 @@ export function SaleComposer({
             </label>
             <label>
               Телефон
-              <input value={draft.customerPhone} onChange={(event) => updateDraft("customerPhone", event.target.value)} />
+              <input type="tel" inputMode="tel" value={draft.customerPhone || KG_PHONE_PREFIX} onChange={(event) => updateDraft("customerPhone", formatKgPhone(event.target.value))} />
             </label>
             <label>
               Адрес клиента
@@ -1350,7 +1460,17 @@ export function SaleComposer({
           </div>
         ) : null}
         <label className={styles.deliveryToggle}>
-          <input type="checkbox" checked={draft.deliveryEnabled} onChange={(event) => updateDraft("deliveryEnabled", event.target.checked)} />
+          <input
+            type="checkbox"
+            checked={draft.deliveryEnabled}
+            onChange={(event) => {
+              updateDraft("deliveryEnabled", event.target.checked);
+              // При включении доставки подставляем адрес клиента, если адрес доставки еще пуст
+              if (event.target.checked && !draft.deliveryAddress.trim() && draft.customerAddress.trim()) {
+                updateDraft("deliveryAddress", draft.customerAddress);
+              }
+            }}
+          />
           <span>
             <Truck size={18} />
             Доставка
@@ -1376,7 +1496,7 @@ export function SaleComposer({
               <input
                 type="tel"
                 value={draft.deliveryPhoneSecondary}
-                onChange={(event) => updateDraft("deliveryPhoneSecondary", event.target.value)}
+                onChange={(event) => updateDraft("deliveryPhoneSecondary", event.target.value.trim() === "" ? "" : formatKgPhone(event.target.value))}
                 placeholder="Второй номер для курьера"
               />
             </label>
@@ -1451,6 +1571,7 @@ export function SaleComposer({
                   <button
                     type="button"
                     aria-label={`Удалить ${file.name}`}
+                    title={`Удалить ${file.name}`}
                     onClick={() => setReceiptFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))}
                   >
                     <X size={14} />

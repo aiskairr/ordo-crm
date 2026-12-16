@@ -94,7 +94,7 @@
 
 .searchLine {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
   min-height: 52px;
@@ -120,6 +120,18 @@
   color: var(--primary);
   font-size: 13px;
   font-weight: 900;
+}
+
+.searchLine > button {
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--primary);
+  cursor: pointer;
 }
 
 .manualRow {
@@ -1050,7 +1062,7 @@
   }
 
   .searchLine {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
   .successSummary,

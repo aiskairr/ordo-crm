@@ -33,6 +33,7 @@ import { NAV_ITEMS } from "@/src/fsd/shared/config/navigation";
 import { SystemNews } from "@/src/fsd/features/system-news";
 import { MoySkladRequestMonitor } from "@/src/fsd/features/moysklad-request-monitor";
 import { AttendanceSelfieButton } from "@/src/fsd/features/attendance-selfie";
+import { FEATURES } from "@/src/fsd/shared/config/features";
 import { getAttendanceNetworkStatus, getAttendanceStatus, openAttendanceShift } from "@/src/fsd/pages/attendance/api/attendance-api";
 import { formatDuration, isAttendanceOpeningTime, isAttendanceRequiredForUser, isAutomaticAttendanceUser } from "@/src/fsd/pages/attendance/model/attendance-model";
 import { getShellSession, getUiSettings, logoutCrm, saveUiSettings } from "../api/app-shell-api";
@@ -44,7 +45,6 @@ import {
   themeAccents,
   writeLocalUiSettings,
   type UiSettings,
-  type UiTheme,
 } from "../model/ui-settings";
 import styles from "./app-shell.module.css";
 
@@ -131,20 +131,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const sessionQuery = useQuery({ queryKey: ["crm-session"], queryFn: getShellSession });
   const user = sessionQuery.data?.user ?? null;
-  const attendanceRequired = isAttendanceRequiredForUser(user);
+  const attendanceRequired = FEATURES.attendance && isAttendanceRequiredForUser(user);
   const automaticAttendance = isAutomaticAttendanceUser(user);
   const settingsQuery = useQuery({ queryKey: ["crm-ui-settings"], queryFn: getUiSettings });
   const attendanceStatusQuery = useQuery({
     queryKey: ["attendance-status"],
     queryFn: getAttendanceStatus,
-    enabled: Boolean(sessionQuery.data?.user),
+    enabled: FEATURES.attendance && Boolean(sessionQuery.data?.user),
     refetchOnWindowFocus: true,
     refetchInterval: (query) => query.state.data?.status === "working" ? 30_000 : false,
   });
   const attendanceNetworkQuery = useQuery({
     queryKey: ["attendance-network-status"],
     queryFn: getAttendanceNetworkStatus,
-    enabled: Boolean(user && attendanceRequired && !automaticAttendance && attendanceStatusQuery.data?.status !== "working" && isAttendanceOpeningTime(attendanceStatusQuery.data)),
+    enabled: FEATURES.attendance && Boolean(user && attendanceRequired && !automaticAttendance && attendanceStatusQuery.data?.status !== "working" && isAttendanceOpeningTime(attendanceStatusQuery.data)),
     refetchOnWindowFocus: true,
     staleTime: 10_000,
   });
@@ -368,7 +368,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span>{displayName}</span>
             <small>{roleName}</small>
           </div>
-          <Link
+          {FEATURES.attendance ? <Link
             href="/attendance"
             className={`${styles.userAction} ${styles.attendanceAction}`}
             title={attendanceWorking ? `Смена открыта: ${formatDuration(workMinutes)}` : attendanceDayOff ? attendanceStatusQuery.data?.dayStatus.label : automaticAttendance ? "Смена учитывается автоматически" : "Открыть смену"}
@@ -376,7 +376,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             <Clock3 size={16} />
             <span>{attendanceWorking ? `На работе · ${formatDuration(workMinutes)}` : attendanceDayOff ? `${attendanceStatusQuery.data?.dayStatus.code} · ${attendanceStatusQuery.data?.dayStatus.label}` : automaticAttendance ? "Смена по графику" : "Открыть смену"}</span>
-          </Link>
+          </Link> : null}
           <button
             className={`${styles.userAction} ${styles.settingsAction}`}
             type="button"
@@ -436,22 +436,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <div className={styles.settingsGrid}>
               <section className={styles.settingsSection}>
-                <h3>Тема</h3>
-                <div className={styles.swatches}>
-                  {(Object.keys(themeAccents) as UiTheme[]).map((theme) => (
-                    <button
-                      key={theme}
-                      type="button"
-                      className={settingsDraft.theme === theme ? styles.selectedSwatch : ""}
-                      style={{ background: themeAccents[theme] }}
-                      aria-label={`Тема ${theme}`}
-                      onClick={() => patchSettings({ theme })}
-                    />
-                  ))}
-                </div>
-              </section>
-
-              <section className={styles.settingsSection}>
                 <h3>Режим</h3>
                 <div className={styles.segmented}>
                   <button
@@ -471,49 +455,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               </section>
 
-              <section className={styles.settingsSection}>
-                <h3>Плотность</h3>
-                <div className={styles.segmented}>
-                  <button
-                    type="button"
-                    className={settingsDraft.density === "comfortable" ? styles.selectedSegment : ""}
-                    onClick={() => patchSettings({ density: "comfortable" })}
-                  >
-                    Обычная
-                  </button>
-                  <button
-                    type="button"
-                    className={settingsDraft.density === "compact" ? styles.selectedSegment : ""}
-                    onClick={() => patchSettings({ density: "compact" })}
-                  >
-                    Компактная
-                  </button>
-                </div>
-              </section>
-
-              <section className={styles.settingsSection}>
-                <h3>Акцент</h3>
-                <label className={styles.colorInput}>
-                  <input
-                    type="color"
-                    value={normalizeHexColor(settingsDraft.accentColor) || themeAccents[settingsDraft.theme]}
-                    onChange={(event) => patchSettings({ accentColor: event.target.value })}
-                  />
-                  <span>{normalizeHexColor(settingsDraft.accentColor) || themeAccents[settingsDraft.theme]}</span>
-                </label>
-              </section>
-
-              <section className={styles.settingsSection}>
-                <h3>Sidebar</h3>
-                <label className={styles.colorInput}>
-                  <input
-                    type="color"
-                    value={normalizeHexColor(settingsDraft.sidebarColor) || defaultUiSettings.sidebarColor}
-                    onChange={(event) => patchSettings({ sidebarColor: event.target.value })}
-                  />
-                  <span>{normalizeHexColor(settingsDraft.sidebarColor) || defaultUiSettings.sidebarColor}</span>
-                </label>
-              </section>
             </div>
 
             <div className={styles.checks}>
@@ -540,6 +481,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   onChange={(event) => patchSettings({ stickySummary: event.target.checked })}
                 />
                 <span>Закреплять итоговую панель продажи</span>
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={settingsDraft.autoPrintReceipt}
+                  onChange={(event) => patchSettings({ autoPrintReceipt: event.target.checked })}
+                />
+                <span>Печатать чек сразу после продажи</span>
               </label>
             </div>
 

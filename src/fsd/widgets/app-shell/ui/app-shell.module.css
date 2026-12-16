@@ -567,7 +567,7 @@
   align-items: center;
   border-radius: 12px;
   background: var(--primary);
-  color: #08070d;
+  color: #ffffff;
   font-weight: 800;
   padding: 0 18px;
 }
@@ -899,7 +899,7 @@
 .settingsActions button:last-child {
   border-color: transparent;
   background: var(--primary);
-  color: #08070d;
+  color: #ffffff;
 }
 
 @media (max-width: 860px) {

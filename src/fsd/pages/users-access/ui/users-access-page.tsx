@@ -3,18 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveRestore, CloudDownload, Eye, EyeOff, KeyRound, RefreshCw, ShieldAlert, Trash2, UserRound } from "lucide-react";
 import { useMemo, useState } from "react";
-import { ATTENDANCE_AUTO_PERMISSION, ATTENDANCE_BRANCH_VIEW_PERMISSION, ROLE_LABELS, type CrmRole, type CrmUser, type CrmUserUpdate } from "@/src/fsd/entities/user";
-import {
-  isPercentPayrollScheme,
-  PAYROLL_PERCENT_BASE_LABELS,
-  PAYROLL_SCHEME_LABELS,
-  type PayrollPercentBase,
-  type PayrollScheme,
-} from "@/src/fsd/entities/payroll";
+import { ROLE_LABELS, type CrmRole, type CrmUser, type CrmUserUpdate } from "@/src/fsd/entities/user";
 import { getErrorText, isUnauthorizedError } from "@/src/fsd/shared/lib/errors";
 import { AuthRequired, StatusPanel } from "@/src/fsd/shared/ui/status";
 import { useToast } from "@/src/fsd/shared/ui/toast";
-import { ClearableNumberInput } from "@/src/fsd/shared/ui/clearable-number-input";
 import { getShellSession } from "@/src/fsd/widgets/app-shell/api/app-shell-api";
 import { AppShell } from "@/src/fsd/widgets/app-shell";
 import {
@@ -81,15 +73,9 @@ function UserCard({
   const editable = canEditUser(actor, draft);
   const deletable = canDeleteUser(actor, draft);
   const permissionsLocked = arePermissionsLocked(draft.role);
-  const reportProfitGranted = draft.permissions.includes("reportProfit");
   const reportProfitEditable = canGrantReportProfit(actor, draft.role, draft.permissions);
   const readOnlyAdmin = actor?.role !== "admin" && draft.role === "admin";
-  const payrollEditable = editable && draft.payrollAvailable && !saving && !deleting;
-  const attendanceParticipant = !["admin", "owner"].includes(draft.role);
 
-  const updatePayroll = (patch: Partial<UsersAccessDraft["payroll"]>) => {
-    onChange(draft.id, { payroll: { ...draft.payroll, ...patch } });
-  };
 
   const toggleBranch = (branch: string) => {
     const next = draft.branches.includes(branch)
@@ -166,16 +152,6 @@ function UserCard({
           />
         </label>
         <label className={styles.field}>
-          <span>Оклад</span>
-          <ClearableNumberInput
-            min="0"
-            max="10000000"
-            value={draft.salary}
-            disabled={!editable || saving || deleting}
-            onValueChange={(salary) => onChange(draft.id, { salary })}
-          />
-        </label>
-        <label className={styles.field}>
           <span>Роль</span>
           <select
             value={draft.role}
@@ -195,86 +171,6 @@ function UserCard({
             ))}
           </select>
         </label>
-        <label className={styles.field}>
-          <span>Расчёт зарплаты</span>
-          <select
-            value={draft.payroll.enabled ? "enabled" : "disabled"}
-            disabled={!payrollEditable}
-            onChange={(event) => updatePayroll({ enabled: event.target.value === "enabled" })}
-          >
-            <option value="enabled">Участвует</option>
-            <option value="disabled">Не участвует</option>
-          </select>
-        </label>
-        <label className={styles.field}>
-          <span>Открытие рабочей смены</span>
-          <select
-            value={draft.permissions.includes(ATTENDANCE_AUTO_PERMISSION) ? "automatic" : "manual"}
-            disabled={!editable || saving || deleting || !attendanceParticipant || actor?.role !== "admin"}
-            onChange={(event) => {
-              const withoutMode = draft.permissions.filter((permission) => permission !== ATTENDANCE_AUTO_PERMISSION);
-              const permissions = event.target.value === "automatic"
-                ? [...withoutMode, ATTENDANCE_AUTO_PERMISSION]
-                : withoutMode;
-              onChange(draft.id, { permissions: normalizePermissions(draft.role, permissions) });
-            }}
-          >
-            <option value="manual">Сотрудник открывает сам</option>
-            <option value="automatic">Автоматически по графику</option>
-          </select>
-        </label>
-        <label className={styles.field}>
-          <span>Видимость табеля</span>
-          <select
-            value={draft.permissions.includes(ATTENDANCE_BRANCH_VIEW_PERMISSION) ? "branch" : "self"}
-            disabled={!editable || saving || deleting || !attendanceParticipant || !actor || !["admin", "owner"].includes(actor.role)}
-            onChange={(event) => {
-              const withoutMode = draft.permissions.filter((permission) => permission !== ATTENDANCE_BRANCH_VIEW_PERMISSION);
-              const permissions = event.target.value === "branch"
-                ? [...withoutMode, ATTENDANCE_BRANCH_VIEW_PERMISSION]
-                : withoutMode;
-              onChange(draft.id, { permissions: normalizePermissions(draft.role, permissions) });
-            }}
-          >
-            <option value="self">Только свои данные</option>
-            <option value="branch">Все сотрудники своих филиалов</option>
-          </select>
-        </label>
-        <label className={styles.field}>
-          <span>Схема начисления</span>
-          <select
-            value={draft.payroll.scheme}
-            disabled={!payrollEditable}
-            onChange={(event) => updatePayroll({ scheme: event.target.value as PayrollScheme })}
-          >
-            {Object.entries(PAYROLL_SCHEME_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.field}>
-          <span>Процент, %</span>
-          <ClearableNumberInput
-            min="0"
-            max="100"
-            step="0.1"
-            value={draft.payroll.percent}
-            disabled={!payrollEditable || !isPercentPayrollScheme(draft.payroll.scheme)}
-            onValueChange={(percent) => updatePayroll({ percent })}
-          />
-        </label>
-        <label className={styles.field}>
-          <span>База процента</span>
-          <select
-            value={draft.payroll.percentBase}
-            disabled={!payrollEditable || !isPercentPayrollScheme(draft.payroll.scheme)}
-            onChange={(event) => updatePayroll({ percentBase: event.target.value as PayrollPercentBase })}
-          >
-            {Object.entries(PAYROLL_PERCENT_BASE_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
-        </label>
       </div>
 
       {!draft.payrollAvailable ? (
@@ -288,7 +184,6 @@ function UserCard({
         <section className={styles.sectionCard}>
           <div className={styles.sectionHeader}>
             <h3>Филиалы</h3>
-            <p>Хотя бы один филиал обязателен.</p>
           </div>
           <div className={styles.chips}>
             {branchEntries.map(([branch, label]) => (
@@ -331,12 +226,6 @@ function UserCard({
               );
             })}
           </div>
-          {!isReportProfitAllowed(draft.role) ? (
-            <p className={styles.hint}>Для этой роли прибыль в отчетности недоступна.</p>
-          ) : null}
-          {isReportProfitAllowed(draft.role) && !reportProfitEditable && !reportProfitGranted ? (
-            <p className={styles.hint}>Выдавать доступ к прибыли может только admin.</p>
-          ) : null}
         </section>
       </div>
 
@@ -366,7 +255,6 @@ function UserCard({
       <div className={styles.cardFooter}>
         <div className={styles.salaryHint}>
           <UserRound size={16} />
-          <span>Оклад, должность и схема начисления используются на странице зарплат.</span>
         </div>
         <div className={styles.footerActions}>
           <button

@@ -179,7 +179,7 @@ export function ExpensesPage() {
               {rows.length ? rows.map((item) => (
                 <tr key={item.id}>
                   <td>{item.expenseDate}</td><td><span className={styles.badge}>{EXPENSE_CATEGORIES[item.category].label}</span></td><td><strong>{item.subcategory}</strong></td><td>{item.branchName || "Общий"}</td><td>{item.paymentMethod || "-"}</td><td>{item.description || "-"}</td><td>{item.createdBy || "-"}</td><td><strong>{money(item.amount)}</strong></td>
-                  <td><div className={styles.actions}><button type="button" onClick={() => startEdit(item)}><Pencil size={15} /></button><button type="button" onClick={() => window.confirm(`Удалить расход "${item.subcategory}"?`) && deleteMutation.mutate(item.id)}><Trash2 size={15} /></button></div></td>
+                  <td><div className={styles.actions}><button type="button" title="Редактировать" aria-label="Редактировать" onClick={() => startEdit(item)}><Pencil size={15} /></button><button type="button" title="Удалить" aria-label="Удалить" onClick={() => window.confirm(`Удалить расход "${item.subcategory}"?`) && deleteMutation.mutate(item.id)}><Trash2 size={15} /></button></div></td>
                 </tr>
               )) : <tr><td colSpan={9}>За выбранный период расходов нет.</td></tr>}
             </tbody>

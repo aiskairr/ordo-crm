@@ -48,21 +48,26 @@
 
 .filters {
   display: grid;
-  grid-template-columns: 1.8fr repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   align-items: end;
   padding: 16px;
 }
 
+/* Периоды одной строкой над полями, выгрузка в конце строки с полями */
 .periods {
+  grid-column: 1 / -1;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
+  overflow-x: auto;
 }
 
 .periods button,
 .exports a {
-  min-height: 38px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 42px;
   border: 1px solid rgba(36, 50, 74, 0.1);
   border-radius: 11px;
   background: #f3f6fb;
@@ -98,6 +103,8 @@
 .exports {
   display: flex;
   gap: 8px;
+  justify-content: flex-end;
+  align-items: end;
 }
 
 .exports a {
@@ -201,20 +208,20 @@
 
 .directoryGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
 }
 
 .directoryGrid article {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px 32px;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   min-width: 0;
   border: 1px solid rgba(36, 50, 74, 0.14);
-  border-radius: 15px;
+  border-radius: 10px;
   background: #f8fafc;
-  padding: 13px;
+  padding: 7px 10px;
 }
 
 .directoryGrid article > div {
@@ -226,11 +233,19 @@
 .directoryGrid strong {
   overflow: hidden;
   color: #182033;
+  font-size: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.directoryGrid span,
+.directoryGrid span {
+  color: #1d4ed8;
+  font-size: 14px;
+  font-weight: 900;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .directoryLoading {
   color: #697386;
   font-size: 13px;
@@ -239,8 +254,9 @@
 
 .directoryGrid button {
   flex: 0 0 auto;
-  min-height: 38px;
-  padding: 0 10px;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
 }
 
 .directoryLoading {
@@ -461,9 +477,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .directoryGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 760px) {
@@ -474,18 +487,15 @@
     grid-template-columns: 1fr;
   }
 
-  .directoryGrid,
   .editorActions {
     grid-template-columns: 1fr;
   }
 
-  .directoryGrid article,
   .panelHead {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .directoryGrid button,
   .primaryButton {
     width: 100%;
   }

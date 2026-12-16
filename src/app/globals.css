@@ -100,11 +100,28 @@ textarea {
   font: inherit;
 }
 
-input:not([type="checkbox"]):not([type="radio"]),
-select,
+/* Единая система полей ввода: одинаковая высота, шрифт, радиус и рамка во всем приложении.
+   Отступы внутри полей не трогаем: в поиске там место под иконку. */
+:root {
+  --field-height: 42px;
+  --field-font-size: 15px;
+  --field-radius: 10px;
+  --field-border: 1px solid var(--border-strong);
+}
+
+/* Поля внутри поисковых обёрток получают рамку и высоту от обёртки, поэтому исключаем их */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="hidden"]):not([class*="search" i] input),
+select {
+  min-height: var(--field-height) !important;
+  font-size: var(--field-font-size) !important;
+  border-radius: var(--field-radius) !important;
+  border: var(--field-border) !important;
+}
+
 textarea {
-  border-color: var(--border-strong) !important;
-  border-width: 2px !important;
+  font-size: var(--field-font-size) !important;
+  border-radius: var(--field-radius) !important;
+  border: var(--field-border) !important;
 }
 
 input[type="checkbox"],

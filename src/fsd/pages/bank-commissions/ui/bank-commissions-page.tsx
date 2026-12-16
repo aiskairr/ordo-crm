@@ -201,12 +201,10 @@ export function BankCommissionsPage() {
             <div className={styles.directoryGrid}>
               {(paymentTypesQuery.data ?? []).map((item) => (
                 <article key={item.id}>
-                  <div>
-                    <strong>{item.name}</strong>
-                    <span>Комиссия {percent(item.ratePercent)}</span>
-                  </div>
-                  <button type="button" aria-label={`Редактировать ${item.name}`} onClick={() => setEditor({ id: item.id, name: item.name, ratePercent: item.ratePercent })}>
-                    <Pencil size={17} /> Изменить
+                  <strong>{item.name}</strong>
+                  <span>{percent(item.ratePercent)}</span>
+                  <button type="button" aria-label={`Редактировать ${item.name}`} title={`Редактировать ${item.name}`} onClick={() => setEditor({ id: item.id, name: item.name, ratePercent: item.ratePercent })}>
+                    <Pencil size={15} />
                   </button>
                 </article>
               ))}
@@ -317,7 +315,6 @@ export function BankCommissionsPage() {
                 <b>%</b>
               </div>
             </label>
-            <p className={styles.editorHint}>Например, для комиссии 5% укажите число 5. Новая ставка применяется к следующим расчётам и пересчёту отчётности.</p>
             <div className={styles.editorActions}>
               <button type="button" disabled={savePaymentTypeMutation.isPending} onClick={() => setEditor(null)}>Отмена</button>
               <button type="submit" disabled={savePaymentTypeMutation.isPending}>{savePaymentTypeMutation.isPending ? "Сохраняю..." : "Сохранить в МойСклад"}</button>

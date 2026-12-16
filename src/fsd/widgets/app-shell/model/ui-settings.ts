@@ -9,6 +9,7 @@ export type UiSettings = {
   confirmBeforeSubmit: boolean;
   focusProductSearch: boolean;
   stickySummary: boolean;
+  autoPrintReceipt: boolean;
   accentColor: string;
   sidebarColor: string;
 };
@@ -20,6 +21,7 @@ export const defaultUiSettings: UiSettings = {
   confirmBeforeSubmit: true,
   focusProductSearch: true,
   stickySummary: true,
+  autoPrintReceipt: false,
   accentColor: "#3038a4",
   sidebarColor: "#15182b",
 };
@@ -31,8 +33,6 @@ export const themeAccents: Record<UiTheme, string> = {
   red: "#e11d48",
 };
 
-const themes: UiTheme[] = ["blue", "green", "violet", "red"];
-
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
@@ -43,31 +43,15 @@ export function normalizeHexColor(value: unknown) {
   return /^#[0-9a-f]{6}$/.test(normalized) ? normalized : "";
 }
 
-function isTooDarkSidebar(color: string) {
-  const hex = normalizeHexColor(color);
-  if (!hex) return false;
-  const red = Number.parseInt(hex.slice(1, 3), 16);
-  const green = Number.parseInt(hex.slice(3, 5), 16);
-  const blue = Number.parseInt(hex.slice(5, 7), 16);
-  return red + green + blue < 120;
-}
-
 export function normalizeUiSettings(value: unknown): UiSettings {
   const input = asRecord(value);
-  const theme = themes.includes(input.theme as UiTheme) ? (input.theme as UiTheme) : defaultUiSettings.theme;
+  // Тема, плотность, акцент и цвет сайдбара зафиксированы по умолчанию, в настройках их больше нет
   const mode: UiMode = input.mode === "dark" ? "dark" : "light";
-  const density: UiDensity = input.density === "compact" ? "compact" : "comfortable";
-  const accentColor = normalizeHexColor(input.accentColor) || themeAccents[theme];
-  const rawSidebarColor = normalizeHexColor(input.sidebarColor);
-  const sidebarColor = rawSidebarColor && !isTooDarkSidebar(rawSidebarColor) ? rawSidebarColor : defaultUiSettings.sidebarColor;
 
   return {
     ...defaultUiSettings,
-    theme,
     mode,
-    density,
-    accentColor,
-    sidebarColor,
+    autoPrintReceipt: typeof input.autoPrintReceipt === "boolean" ? input.autoPrintReceipt : defaultUiSettings.autoPrintReceipt,
     confirmBeforeSubmit:
       typeof input.confirmBeforeSubmit === "boolean"
         ? input.confirmBeforeSubmit

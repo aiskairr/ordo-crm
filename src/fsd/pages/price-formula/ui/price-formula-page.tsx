@@ -593,7 +593,7 @@ export function PriceFormulaPage() {
             <option value="kgs">сом</option>
             <option value="usd">USD</option>
           </select>
-          <button type="button" onClick={() => removeTier(index, wholesaleMode)} aria-label="Удалить диапазон"><Trash2 size={15} /></button>
+          <button type="button" onClick={() => removeTier(index, wholesaleMode)} aria-label="Удалить диапазон" title="Удалить диапазон"><Trash2 size={15} /></button>
         </div>
       ))}
     </div>

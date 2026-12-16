@@ -40,7 +40,7 @@
 .documentCard footer a,
 .secondaryButton {
   display: inline-flex;
-  min-height: 44px;
+  min-height: var(--field-height);
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -139,9 +139,9 @@
 .filters input,
 .filters select {
   width: 100%;
-  min-height: 46px;
+  min-height: var(--field-height);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--field-radius);
   background: var(--surface);
   color: var(--text);
   padding: 0 14px;
@@ -369,13 +369,13 @@
   box-shadow: var(--shadow-soft);
 }
 
-.documentCard header {
+.docHeader {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
-.documentCard header div,
+.docMoney,
+.docPeople > div,
 .meta,
 .products {
   border: 1px solid var(--border);
@@ -383,12 +383,89 @@
   background: var(--surface);
 }
 
-.documentCard header div {
-  display: grid;
+.docBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.docNumber {
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.docInline {
+  display: inline-flex;
+  align-items: baseline;
   gap: 6px;
-  min-height: 78px;
+}
+
+.docInline > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.docInline > b {
+  color: var(--text);
+  font-weight: 900;
+}
+
+.docMoney {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 24px;
+  padding: 12px 14px;
+}
+
+.docAmount {
+  display: grid;
+  gap: 2px;
+}
+
+.docAmount strong {
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.docProfit {
+  display: grid;
+  gap: 2px;
+}
+
+.docProfit strong {
+  font-size: 16px;
+}
+
+.docPay {
+  margin-left: auto;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--panel-muted);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.docPeople {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.docPeople > div {
+  display: grid;
+  gap: 3px;
   align-content: center;
-  padding: 12px;
+  padding: 10px 14px;
 }
 
 .documentCard strong {
@@ -443,6 +520,39 @@
   font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
+}
+
+.tableActionIcon,
+.secondaryIcon {
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.documentCard footer .secondaryIcon {
+  min-height: 36px;
+  padding: 0;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 400;
+}
+
+.tableActionIcon:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.secondaryIcon:hover,
+.tableActionIcon:hover {
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .documentCard footer {
@@ -696,7 +806,6 @@
 
 @media (max-width: 1200px) {
   .filters,
-  .documentCard header,
   .meta {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -715,7 +824,7 @@
   .tabs,
   .filters,
   .productFilter,
-  .documentCard header,
+  .docPeople,
   .meta,
   .totals {
     grid-template-columns: 1fr;

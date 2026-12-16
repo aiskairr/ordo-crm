@@ -190,6 +190,14 @@
   gap: 7px;
   color: #697386;
   font-weight: 850;
+  min-width: 0;
+}
+
+.formGrid input,
+.items input,
+.summary input {
+  width: 100%;
+  min-width: 0;
 }
 
 .formGrid input,

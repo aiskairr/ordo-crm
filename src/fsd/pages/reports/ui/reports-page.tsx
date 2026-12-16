@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { BarChart3, ChevronLeft, ChevronRight, PencilLine, Printer, Receipt, RefreshCcw, RotateCcw, ScrollText } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, ExternalLink, PencilLine, Printer, Receipt, RotateCcw, ScrollText } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -43,8 +43,6 @@ type ProductSummaryRow = {
   amount: number;
   documents: number;
 };
-
-const reportTypes = Object.entries(REPORT_TYPE_LABELS) as Array<[ReportType, string]>;
 
 function startOfDay(date: Date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -253,10 +251,17 @@ export function ReportsPage() {
   const [periodOffset, setPeriodOffset] = useState(0);
   const [dateFrom, setDateFrom] = useState(initialRange.dateFrom);
   const [dateTo, setDateTo] = useState(initialRange.dateTo);
-  const [reportType, setReportType] = useState<ReportType>("retaildemand");
-  const [customerFilter, setCustomerFilter] = useState<CustomerFilter>("all");
+  // Одна лента: продажи и возвраты продаж (отгрузки и их возвраты убраны из отчетности)
+  const reportType: ReportType = "retaildemand";
+  const [customerFilter] = useState<CustomerFilter>("all");
   const [clientSearch, setClientSearch] = useState("");
   const [appliedClientSearch, setAppliedClientSearch] = useState("");
+
+  // Поиск клиента срабатывает сам, через полсекунды после ввода
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedClientSearch(clientSearch.trim()), 500);
+    return () => window.clearTimeout(timer);
+  }, [clientSearch]);
   const [productSearch, setProductSearch] = useState("");
   const [retailStoreHref, setRetailStoreHref] = useState("");
   const [printMode, setPrintMode] = useState<PrintMode>(null);
@@ -266,12 +271,11 @@ export function ReportsPage() {
   const storesQuery = useQuery({ queryKey: ["report-stores"], queryFn: getReportStores });
   const selectedStore = storesQuery.data?.find((store) => store.href === retailStoreHref);
   const reportQuery = useQuery({
-    queryKey: ["sales-report", dateFrom, dateTo, reportType, customerFilter, appliedClientSearch, retailStoreHref, selectedStore?.storeHref ?? ""],
+    queryKey: ["sales-report", dateFrom, dateTo, customerFilter, appliedClientSearch, retailStoreHref, selectedStore?.storeHref ?? ""],
     queryFn: () =>
       getSalesReport({
         dateFrom,
         dateTo,
-        documentType: reportType,
         customerType: customerFilter === "all" ? "" : customerFilter,
         search: appliedClientSearch,
         retailStoreHref,
@@ -316,7 +320,7 @@ export function ReportsPage() {
   });
 
   const rows = reportQuery.data?.rows ?? [];
-  const visibleRows = rows.filter((row) => row.type === reportType && matchesCustomerFilter(row, customerFilter));
+  const visibleRows = rows.filter((row) => (row.type === "retaildemand" || row.type === "retailsalesreturn") && matchesCustomerFilter(row, customerFilter));
   const totals = reportQuery.data?.totals ? {
     documents: visibleRows.length,
     amount: visibleRows.reduce((sum, row) => sum + row.amount, 0),
@@ -351,24 +355,6 @@ export function ReportsPage() {
     selectPeriod(basePeriod, periodOffset + direction);
   };
 
-  const selectLegalWholesale = () => {
-    setReportType("demand");
-    setCustomerFilter("legal");
-  };
-
-  const clearClientSearch = () => {
-    setClientSearch("");
-    setAppliedClientSearch("");
-  };
-
-  const clearAllFilters = () => {
-    setRetailStoreHref("");
-    setCustomerFilter("all");
-    setClientSearch("");
-    setAppliedClientSearch("");
-    setProductSearch("");
-    selectPeriod("today", 0);
-  };
 
   const handleCreateReturn = (row: ReportRow, product: ReportProduct) => {
     const fallbackQuantity = Number(product.quantity || 1);
@@ -469,7 +455,7 @@ export function ReportsPage() {
     <section className={styles.page}>
       <header className={styles.header}>
         <div>
-          <p>Продажи и отгрузки</p>
+          <p>Розничные продажи и возвраты</p>
           <h1>Отчетность</h1>
           <span>Документы из МойСклад, оплаты, остаток и прибыль по доступу пользователя.</span>
         </div>
@@ -479,23 +465,10 @@ export function ReportsPage() {
         </button>
       </header>
 
-      <nav className={styles.tabs} aria-label="Тип документов">
-        {reportTypes.map(([type, label]) => (
-          <button key={type} type="button" className={reportType === type ? styles.activeTab : ""} onClick={() => setReportType(type)}>
-            <span>{label}</span>
-            <strong>{rows.filter((row) => row.type === type && matchesCustomerFilter(row, customerFilter)).length}</strong>
-          </button>
-        ))}
-      </nav>
 
       <form
         className={`${styles.filters} ${styles.reportPanel}`}
-        onSubmit={(event) => {
-          event.preventDefault();
-          setPeriod("custom");
-          setAppliedClientSearch(clientSearch.trim());
-          reportQuery.refetch();
-        }}
+        onSubmit={(event) => event.preventDefault()}
       >
         <div className={styles.period}>
           <div>
@@ -532,34 +505,10 @@ export function ReportsPage() {
             {(storesQuery.data ?? []).map((store) => <option key={store.id} value={store.href}>{store.name}</option>)}
           </select>
         </label>
-        <label>
-          <span>Клиент</span>
-          <select value={customerFilter} onChange={(event) => setCustomerFilter(event.target.value as CustomerFilter)}>
-            <option value="all">Все клиенты</option>
-            <option value="legal">Юрлица</option>
-            <option value="entrepreneur">ИП</option>
-            <option value="individual">Физлица</option>
-          </select>
-        </label>
         <label className={styles.searchField}>
           <span>Поиск клиента</span>
-          <input value={clientSearch} onChange={(event) => setClientSearch(event.target.value)} placeholder="Имя, телефон, ИНН, документ или товар" />
+          <input value={clientSearch} onChange={(event) => setClientSearch(event.target.value)} placeholder="Имя или телефон клиента" />
         </label>
-        <button type="button" className={styles.quickFilter} onClick={selectLegalWholesale}>
-          Юрлица / опт
-        </button>
-        <button type="button" className={styles.secondaryButton} onClick={clearAllFilters}>
-          <RefreshCcw size={16} />
-          Сбросить
-        </button>
-        {appliedClientSearch ? (
-          <button type="button" className={styles.clearFilter} onClick={clearClientSearch}>
-            Сбросить поиск
-          </button>
-        ) : null}
-        <button type="submit" disabled={reportQuery.isFetching}>
-          {reportQuery.isFetching ? "Загружаю..." : "Показать"}
-        </button>
       </form>
 
       <section className={styles.totals}>
@@ -662,32 +611,45 @@ export function ReportsPage() {
             const products = displayProducts(row);
             return (
               <article key={row.id} className={styles.documentCard}>
-                <header>
-                  <div><span>Номер</span><strong>{row.name || "-"}</strong></div>
-                  <div><span>Время</span><strong>{formatDateTime(row.moment)}</strong></div>
-                  <div>
-                    <span>Сумма</span>
-                    <strong>{formatSom(row.amount)}</strong>
-                    {Number(row.exchangeRate) > 1 ? <small>{formatQuantity(Number(row.sourceAmount))} {row.currencyIsoCode || "USD"} × {row.exchangeRate}</small> : null}
+                <header className={styles.docHeader}>
+                  <div className={styles.docBar}>
+                    <b className={styles.docNumber}>№ {row.name || "-"}</b>
+                    <span>{formatDateTime(row.moment)}</span>
+                    {row.storeName ? <span>{row.storeName}</span> : null}
+                    {row.employeeName ? <span>Сотрудник: <b>{row.employeeName}</b></span> : null}
                   </div>
-                  <div><span>Склад</span><strong>{row.storeName || "-"}</strong></div>
-                  <div><span>Клиент</span><strong>{row.customerName || "-"}</strong>{row.customerTypeLabel ? <small>{row.customerTypeLabel}</small> : null}</div>
-                  <div><span>Сотрудник</span><strong>{row.employeeName || "-"}</strong></div>
-                  {canViewProfit ? <div><span>Прибыль</span><strong>{formatSom(row.netProfit)}</strong></div> : null}
-                  <div><span>Оплата</span><strong>{row.paymentType || "-"}</strong></div>
+                  <div className={styles.docMoney}>
+                    <div className={styles.docAmount}>
+                      <span>Сумма</span>
+                      <strong>{formatSom(row.amount)}</strong>
+                      {Number(row.exchangeRate) > 1 ? <small>{formatQuantity(Number(row.sourceAmount))} {row.currencyIsoCode || "USD"} × {row.exchangeRate}</small> : null}
+                    </div>
+                    {canViewProfit ? (
+                      <div className={styles.docProfit}>
+                        <span>Прибыль</span>
+                        <strong>{formatSom(row.netProfit)}</strong>
+                      </div>
+                    ) : null}
+                    <span className={styles.docPay}>{row.paymentType || "-"}</span>
+                  </div>
+                  <div className={styles.docPeople}>
+                    <div>
+                      <span>Клиент</span>
+                      <strong>{row.customerName || "-"}</strong>
+                    </div>
+                  </div>
                 </header>
 
                 <div className={styles.meta}>
-                  <span>Организация: {row.organizationName || "-"}</span>
-                  <span>Телефон: {row.customerPhone || "-"}</span>
-                  <span>ИНН: {row.customerInn || "-"}</span>
-                  <span>Адрес: {row.customerAddress || "-"}</span>
-                  <span>Комментарий: {row.comment || "-"}</span>
+                  {row.customerPhone ? <span>Телефон: {row.customerPhone}</span> : null}
+                  {row.customerAddress ? <span>Адрес: {row.customerAddress}</span> : null}
+                  {row.customerInn ? <span>ИНН: {row.customerInn}</span> : null}
+                  {row.comment ? <span>Комментарий: {row.comment}</span> : null}
                   {row.paymentTypeCorrected || row.commissionCorrected ? (
                     <span>Синхронизация оплаты: комментарий, комиссия и прибыль пересчитаны по текущему типу оплаты МойСклад.</span>
                   ) : null}
                   <span>Оплачено: {formatSom(row.paid)}</span>
-                  <span>Не оплачено: {formatSom(row.unpaid)}</span>
+                  {Number(row.unpaid) > 0 ? <span>Не оплачено: {formatSom(row.unpaid)}</span> : null}
                 </div>
 
                 <div className={styles.products}>
@@ -705,6 +667,9 @@ export function ReportsPage() {
                             {!product.isGift && Number(product.exchangeRate) > 1 ? (
                               <small className={styles.currencyHint}>{formatQuantity(Number(product.sourcePrice))} {product.currencyIsoCode || "USD"} × {product.exchangeRate}</small>
                             ) : null}
+                            {canViewProfit && product.profit !== undefined ? (
+                              <small className={styles.currencyHint}>(прибыль {formatSom(product.profit)})</small>
+                            ) : null}
                           </td>
                           <td>{formatQuantity(product.quantity)}</td>
                           <td>
@@ -717,14 +682,12 @@ export function ReportsPage() {
                             {canCreateReturn(row) ? (
                               <div className={styles.tableActions}>
                                 {canEditSales ? (
-                                  <button type="button" className={styles.tableAction} onClick={() => handleUpdatePrice(row, product, index)} disabled={priceMutation.isPending}>
-                                    <PencilLine size={14} />
-                                    Исправить цену
+                                  <button type="button" className={styles.tableActionIcon} title="Исправить цену" aria-label="Исправить цену" onClick={() => handleUpdatePrice(row, product, index)} disabled={priceMutation.isPending}>
+                                    <PencilLine size={16} />
                                   </button>
                                 ) : null}
-                                <button type="button" className={styles.tableAction} onClick={() => handleCreateReturn(row, product)} disabled={returnMutation.isPending}>
-                                  <RotateCcw size={14} />
-                                  Возврат
+                                <button type="button" className={styles.tableActionIcon} title="Возврат" aria-label="Возврат" onClick={() => handleCreateReturn(row, product)} disabled={returnMutation.isPending}>
+                                  <RotateCcw size={16} />
                                 </button>
                               </div>
                             ) : <span className={styles.mutedCell}>-</span>}
@@ -737,19 +700,15 @@ export function ReportsPage() {
 
                 <footer>
                   <div className={styles.documentActions}>
-                    <button type="button" className={styles.secondaryButton} onClick={() => handlePrintReceipt(row)}>
-                      <Receipt size={16} />
-                      {row.type === "retailsalesreturn" || row.type === "salesreturn" ? "Возвратный чек" : "Товарный чек"}
+                    <button type="button" className={styles.secondaryIcon} title={row.type === "retailsalesreturn" || row.type === "salesreturn" ? "Возвратный чек" : "Товарный чек"} aria-label={row.type === "retailsalesreturn" || row.type === "salesreturn" ? "Возвратный чек" : "Товарный чек"} onClick={() => handlePrintReceipt(row)}>
+                      <Receipt size={18} />
                     </button>
                     {(row.type === "retaildemand" || row.type === "demand") ? (
-                      <>
-                        <button type="button" className={styles.secondaryButton} onClick={() => handlePrintWaybill(row)}>
-                          <ScrollText size={16} />
-                          Накладная
-                        </button>
-                      </>
+                      <button type="button" className={styles.secondaryIcon} title="Накладная" aria-label="Накладная" onClick={() => handlePrintWaybill(row)}>
+                        <ScrollText size={18} />
+                      </button>
                     ) : null}
-                    {row.webUrl ? <a href={row.webUrl} target="_blank" rel="noreferrer">Перейти к документу</a> : null}
+                    {row.webUrl ? <a className={styles.secondaryIcon} href={row.webUrl} target="_blank" rel="noreferrer" title="Перейти к документу" aria-label="Перейти к документу"><ExternalLink size={18} /></a> : null}
                   </div>
                 </footer>
               </article>
