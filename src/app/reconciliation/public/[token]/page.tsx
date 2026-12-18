@@ -274,7 +274,7 @@ export default function PublicReconciliationPage({ params }: { params: Promise<{
     <main className={styles.page}>
       <header className={styles.header}>
         <div className={styles.brand}>
-          <Image src="/ordo-logo.svg" alt="Ordo CRM" width={48} height={48} priority />
+          <Image src="/ordo-logo.svg" alt="BelekKassa" width={48} height={48} priority />
           <div><strong>{data.companyName}</strong><span>Взаиморасчёты с контрагентом</span></div>
         </div>
         <button type="button" onClick={() => window.print()}><Printer size={18} /> Печать</button>

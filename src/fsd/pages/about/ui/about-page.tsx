@@ -62,7 +62,7 @@ export function AboutPage() {
     <main className={styles.page}>
       <header className={styles.header}>
         <Link href="/" className={styles.brand}>
-          <Image src="/ordo-logo.svg" alt="Ordo CRM" width={156} height={54} priority />
+          <Image src="/ordo-logo.svg" alt="BelekKassa" width={156} height={54} priority />
         </Link>
       </header>
 
@@ -79,7 +79,7 @@ export function AboutPage() {
               }}
             >
               <div>
-                <p>Ordo CRM</p>
+                <p>BelekKassa</p>
                 <h1>Вход в систему</h1>
               </div>
               <label>

@@ -1,10 +1,10 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 import { useEffect } from "react";
 import { AppShell } from "@/src/fsd/widgets/app-shell";
 import { SaleComposer } from "@/src/fsd/widgets/sale-composer";
+import { CodSettlementPanel } from "@/src/fsd/widgets/cod-desk";
 import { AuthRequired, StatusPanel } from "@/src/fsd/shared/ui/status";
 import { useToast } from "@/src/fsd/shared/ui/toast";
 import { getErrorText, isUnauthorizedError } from "@/src/fsd/shared/lib/errors";
@@ -40,16 +40,13 @@ export function SalesPage({ mode = "sales" }: { mode?: "sales" | "debt" }) {
       <div className={styles.page}>
         <header className={styles.header}>
           <div className={styles.headerCopy}>
-            <span className={styles.eyebrow}>{mode === "debt" ? "Отдельный режим" : "Продажи и оформление"}</span>
-            <h1>{mode === "debt" ? "Продать в долг" : "Продажи"}</h1>
+            <span className={styles.eyebrow}>{mode === "debt" ? "Отдельный режим" : "Касса и оформление"}</span>
+            <h1>{mode === "debt" ? "Продать в долг" : "Касса"}</h1>
             <p>{mode === "debt" ? "Создание отгрузки с задолженностью клиента и возможной предоплатой." : "Создание документа продажи, оплата, клиент, доставка и черновик."}</p>
           </div>
-          <div className={styles.headerActions}>
-            <Link href={mode === "debt" ? "/sales" : "/debt-sale"} className={styles.modeLink}>
-              {mode === "debt" ? "Обычная продажа" : "Продать в долг"}
-            </Link>
-          </div>
         </header>
+
+        {mode === "sales" && !unauthorizedError ? <CodSettlementPanel hideWhenEmpty /> : null}
 
         {isLoading ? <StatusPanel title="Загрузка данных" description="Получаем товары, клиентов и справочники." /> : null}
         {unauthorizedError ? <AuthRequired /> : null}

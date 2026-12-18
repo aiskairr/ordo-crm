@@ -72,7 +72,7 @@ export function SystemNews({ userId }: { userId: string }) {
           <section className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="system-news-title" onMouseDown={(event) => event.stopPropagation()}>
             <header>
               <div className={styles.icon}><BellRing size={22} /></div>
-              <div><p>ORDO CRM</p><h2 id="system-news-title">Новости системы</h2><span>Важные изменения и объявления владельца.</span></div>
+              <div><p>BELEKKASSA</p><h2 id="system-news-title">Новости системы</h2><span>Важные изменения и объявления владельца.</span></div>
               <button type="button" onClick={close} aria-label="Закрыть"><X size={20} /></button>
             </header>
             <div className={styles.list}>

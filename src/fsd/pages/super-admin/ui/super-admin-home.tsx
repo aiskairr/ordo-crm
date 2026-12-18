@@ -30,7 +30,7 @@ export function SuperAdminHome() {
   });
 
   if (overview.isPending) {
-    return <section className={styles.loading}><RefreshCw size={24} />Проверяю состояние ORDO CRM…</section>;
+    return <section className={styles.loading}><RefreshCw size={24} />Проверяю состояние BELEKKASSA…</section>;
   }
 
   if (overview.isError || !overview.data) {
@@ -48,7 +48,7 @@ export function SuperAdminHome() {
   return (
     <div className={styles.page}>
       <section className={styles.heading}>
-        <div><p>Состояние системы</p><h1>Обзор ORDO CRM</h1><span>Безопасная диагностика инфраструктуры без доступа к операциям сотрудников.</span></div>
+        <div><p>Состояние системы</p><h1>Обзор BELEKKASSA</h1><span>Безопасная диагностика инфраструктуры без доступа к операциям сотрудников.</span></div>
         <button type="button" onClick={() => overview.refetch()} disabled={overview.isFetching}>
           <RefreshCw size={17} className={overview.isFetching ? styles.spinning : ""} />
           {overview.isFetching ? "Обновляю…" : "Обновить"}

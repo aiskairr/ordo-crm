@@ -143,7 +143,7 @@ export default function ProposalPage({ params }: { params: Promise<{ token: stri
         </article>
         <article className={styles.infoCard}>
           <p>Поставщик</p>
-          <strong>Ordo CRM / Аю-Гранд</strong>
+          <strong>BelekKassa / Аю-Гранд</strong>
           <span>{data.sellerLine}</span>
         </article>
         <article className={styles.infoCard}>

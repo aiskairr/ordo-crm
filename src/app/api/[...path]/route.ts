@@ -32,6 +32,23 @@ import { renderTelegramSaleCard } from "../_lib/telegram-sale-card";
 import { buildProductCatalogHtml, type ProductCatalogProduct } from "../_lib/product-catalog";
 import { getAttendanceNetworkSettings, saveAttendanceNetworkSettings } from "../_lib/attendance-network-settings";
 import {
+  assignCodCourier,
+  buildCodAnalytics,
+  cancelCod,
+  canReceiveCod,
+  canSettleCod,
+  CodError,
+  createCodRecord,
+  findCodByDelivery,
+  getCodSettings,
+  listCodRecords,
+  receiveCod,
+  saveCodSettings,
+  settleCod,
+  type CodActor,
+  type CodRecord,
+} from "../_lib/cod-payments";
+import {
   AttendanceRecordsStorageError,
   canUseSupabaseAttendanceRecords,
   closeSupabaseAttendanceRecord,
@@ -2793,8 +2810,8 @@ function getOrderItems(input: JsonRecord) {
       productCost,
       isGift,
       quantity,
-      // Подарок не входит в сумму чека, в МойСклад он уходит с ценой GIFT_PRICE_SOM
-      lineTotal: isGift ? 0 : roundMoney(productPrice * quantity),
+      // Подарок уходит с ценой GIFT_PRICE_SOM и входит в сумму чека
+      lineTotal: roundMoney(productPrice * quantity),
       costTotal: roundMoney(productCost * quantity),
     };
   });
@@ -3192,7 +3209,7 @@ async function getOrCreateCounterparty(token: string, input: JsonRecord) {
   const payload: JsonRecord = {
     name: customerName,
     companyType: isLegalCustomer ? "legal" : "individual",
-    description: "Создано автоматически из Ordo CRM",
+    description: "Создано автоматически из BelekKassa",
   };
   if (!isLegalCustomer) {
     payload.legalFirstName = customerFirstName;
@@ -3210,7 +3227,7 @@ async function getOrCreateCounterparty(token: string, input: JsonRecord) {
   const phone = asString(input.customerPhone).trim();
   const address = asString(input.customerAddress).trim();
 
-  const descriptionLines = ["Создано автоматически из Ordo CRM"];
+  const descriptionLines = ["Создано автоматически из BelekKassa"];
   if (bank) descriptionLines.push(`Банк: ${bank}`);
   if (bik) descriptionLines.push(`БИК: ${bik}`);
   if (settlementAccount) descriptionLines.push(`Расчетный счет: ${settlementAccount}`);
@@ -3403,7 +3420,7 @@ async function createIncomingPayment(token: string, input: JsonRecord) {
     organization: meta(organizationHref, "organization"),
     agent: meta(agentHref, "counterparty"),
     sum,
-    description: asString(input.description, "Создано автоматически из Ordo CRM"),
+    description: asString(input.description, "Создано автоматически из BelekKassa"),
   };
   const demandMeta = asRecord(input.demandMeta);
   if (asString(demandMeta.href)) {
@@ -3584,7 +3601,7 @@ function orderFromDraft(draft: JsonRecord, data: AppData): LocalOrder {
       name: asString(item.productName ?? item.name),
       quantity: asNumber(item.quantity, 1),
       price: asNumber(item.productPrice ?? item.price),
-      sum: item.isGift === true ? 0 : asNumber(item.quantity, 1) * asNumber(item.productPrice ?? item.price),
+      sum: asNumber(item.quantity, 1) * asNumber(item.productPrice ?? item.price),
       isGift: item.isGift === true,
     })),
   };
@@ -4840,7 +4857,7 @@ async function getPublicReconciliationDetails(share: ReconciliationShare) {
   const act = buildReconciliationAct(customerName, debtDocuments, payments, returns);
   const totalReturned = roundMoney(returns.reduce((sum, document) => sum + document.amount, 0));
   const result = {
-    companyName: asString(process.env.RECONCILIATION_COMPANY_NAME, "Ordo CRM"),
+    companyName: asString(process.env.RECONCILIATION_COMPANY_NAME, "BelekKassa"),
     generatedAt: new Date().toISOString(),
     expiresAt: share.expiresAt,
     period: { dateFrom: share.dateFrom || "2020-01-01", dateTo: currentDate },
@@ -4919,7 +4936,7 @@ async function createReconciliationIncomingPayment(id: string, input: JsonRecord
   const customDescription = asString(input.description).trim().slice(0, 1000);
   const conversionNote = currency === "USD" ? `${formatMoney(sourceAmount)} USD × ${exchangeRate} = ${formatMoney(amount)} сом` : `${formatMoney(amount)} сом`;
   const description = [
-    `Оплата задолженности через Ordo CRM: ${conversionNote}.`,
+    `Оплата задолженности через BelekKassa: ${conversionNote}.`,
     customDescription,
   ].filter(Boolean).join("\n");
   const payment = await createIncomingPayment(getMoySkladToken(), {
@@ -6700,6 +6717,8 @@ async function handleDeliveries(request: NextRequest, parts: string[], data: App
   const index = data.deliveries.findIndex((item) => item.id === id);
   if (request.method === "PATCH" || request.method === "PUT") {
     const payload = await body(request);
+    const codBlock = await assertCodReceivedBeforeClose(id, payload.status);
+    if (codBlock) return codBlock;
     if (isSupabaseCrmEnabled()) {
       const rows = await supabaseFetch(`/rest/v1/business_deliveries?id=eq.${encodeURIComponent(id)}&select=id,document_id,document_type,document_name,document_url,branch_name,customer_name,customer_phone,delivery_address,scheduled_at,employee_name,items,status,notes,created_by,created_at,updated_at`, {
         method: "PATCH",
@@ -6727,6 +6746,81 @@ async function handleDeliveries(request: NextRequest, parts: string[], data: App
     return json({ ok: true });
   }
   return error(405, "Метод не поддерживается");
+}
+
+async function setDeliveryStatusRecord(id: string, status: string, data: AppData) {
+  if (!id) return;
+  if (isSupabaseCrmEnabled()) {
+    const rows = await supabaseFetch(`/rest/v1/business_deliveries?id=eq.${encodeURIComponent(id)}&select=id`, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ status }),
+    }).catch(() => null) as JsonRecord[] | null;
+    if (rows?.length) return;
+  }
+  const index = data.deliveries.findIndex((item) => item.id === id);
+  if (index >= 0) {
+    data.deliveries[index] = { ...data.deliveries[index], status };
+    await writeData(data);
+  }
+}
+
+function codActor(user: CrmUser): CodActor {
+  return { id: user.id, name: user.name, role: user.role };
+}
+
+async function handleCod(request: NextRequest, parts: string[], data: AppData) {
+  const user = requireUser(request, data);
+  const actor = codActor(user);
+  const url = new URL(request.url);
+  const id = parts[1] || "";
+  try {
+    if (!id && request.method === "GET") {
+      const [records, settings] = await Promise.all([listCodRecords(), getCodSettings()]);
+      return json({
+        records,
+        settings,
+        access: { receive: canReceiveCod(actor), settle: canSettleCod(actor), configure: ["admin", "owner"].includes(actor.role) },
+      });
+    }
+    if (id === "analytics" && request.method === "GET") {
+      const [records, settings] = await Promise.all([listCodRecords(), getCodSettings()]);
+      return json(buildCodAnalytics(records, settings, {
+        dateFrom: url.searchParams.get("dateFrom") || "",
+        dateTo: url.searchParams.get("dateTo") || "",
+      }));
+    }
+    if (id === "settings") {
+      if (request.method === "GET") return json({ settings: await getCodSettings() });
+      if (request.method === "PUT" || request.method === "PATCH") return json({ settings: await saveCodSettings(await body(request), actor) });
+    }
+    if (id && parts[2] === "receive" && request.method === "POST") {
+      const record = await receiveCod(id, await body(request), actor);
+      // Деньги отмечены — доставка считается выполненной.
+      await setDeliveryStatusRecord(record.deliveryId, "delivered", data);
+      return json({ record });
+    }
+    if (id && parts[2] === "settle" && request.method === "POST") return json({ record: await settleCod(id, await body(request), actor) });
+    if (id && parts[2] === "cancel" && request.method === "POST") return json({ record: await cancelCod(id, actor) });
+    if (id && (request.method === "PATCH" || request.method === "PUT")) {
+      const payload = await body(request);
+      return json({ record: await assignCodCourier(id, payload.self === true ? actor.name : asString(payload.courierName), actor) });
+    }
+  } catch (caught) {
+    if (caught instanceof CodError) return error(caught.status, caught.message);
+    throw caught;
+  }
+  return error(405, "Метод не поддерживается");
+}
+
+/** Закрыть доставку («Доставлена») без отметки полученных денег нельзя, если так настроено. */
+async function assertCodReceivedBeforeClose(deliveryId: string, nextStatus: unknown) {
+  if (asString(nextStatus) !== "delivered") return null;
+  const record = await findCodByDelivery(deliveryId);
+  if (!record || record.status !== "awaiting_client") return null;
+  const settings = await getCodSettings();
+  if (!settings.requireReceiptOnClose) return null;
+  return error(409, `Нельзя закрыть доставку: сначала отметьте, сколько получено от клиента (остаток ${record.expectedAmount}).`);
 }
 
 function buildSalesExport(data: AppData) {
@@ -7418,7 +7512,7 @@ function buildCommercialProposalHtml(payload: JsonRecord, products: Array<{
 </head>
 <body>
   <section class="hero">
-    <div class="eyebrow">Ordo CRM</div>
+    <div class="eyebrow">BelekKassa</div>
     <h1>Коммерческое предложение</h1>
     <div class="hero-copy">${escapeHtml(proposalTitle)}</div>
     <div class="hero-grid">
@@ -7455,7 +7549,7 @@ function buildCommercialProposalHtml(payload: JsonRecord, products: Array<{
   </section>
   ${sections}
   <div class="footer-note">
-    Предложение сформировано автоматически из Ordo CRM на основе данных МойСклад. Фото, описание и характеристики зависят от заполненности карточек товаров.
+    Предложение сформировано автоматически из BelekKassa на основе данных МойСклад. Фото, описание и характеристики зависят от заполненности карточек товаров.
   </div>
 </body>
 </html>`;
@@ -8648,7 +8742,31 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
             };
           }
         }
-        return { ok: true, order, document, calculation, loyalty, fiscalization, telegramReceipt, delivery };
+        // Остаток к получению при доставке: клиент отдаёт его доставщику, система следит, чтобы деньги дошли до кассы.
+        let cod: CodRecord | { error: string } | null = null;
+        const codRemainder = Math.round(asNumber(calculation.installmentBase) * 100) / 100;
+        if (deliveryInput.enabled === true && deliveryInput.codEnabled === true && codRemainder > 0) {
+          try {
+            cod = await createCodRecord({
+              deliveryId: delivery && "id" in delivery ? delivery.id : "",
+              documentId: document.id,
+              documentName: document.name,
+              documentUrl: document.webUrl,
+              branchName: payload.branchName ?? payload.retailStoreName,
+              customerName: payload.customerName,
+              customerPhone: payload.customerPhone,
+              address: deliveryInput.address,
+              sellerName: payload.employeeName,
+              orderTotal: calculation.finalTotal,
+              paidUpfront: calculation.prepaidTotal,
+              expectedAmount: codRemainder,
+              dueAt: deliveryInput.scheduledAt,
+            }, codActor(user));
+          } catch (caught) {
+            cod = { error: caught instanceof Error ? caught.message : "Не удалось создать учёт оплаты при доставке." };
+          }
+        }
+        return { ok: true, order, document, calculation, loyalty, fiscalization, telegramReceipt, delivery, cod };
       })();
 
       if (cacheKey) saleRequestCache.set(cacheKey, { createdAt: Date.now(), result: creation });
@@ -8690,6 +8808,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     if (root === "report" && parts[1] === "logout" && request.method === "POST") return json({ ok: true });
     if (root === "expenses") return handleExpenses(request, parts, data);
     if (root === "deliveries") return handleDeliveries(request, parts, data);
+    if (root === "cod") return handleCod(request, parts, data);
     if (root === "attendance") return handleAttendance(request, parts, data);
     if (root === "loyalty") return handleLoyalty(request, parts);
     if (root === "reconciliation" && parts[1] === "debtors") {

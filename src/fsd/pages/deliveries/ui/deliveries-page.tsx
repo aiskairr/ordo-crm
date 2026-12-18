@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCcw, Search, Truck } from "lucide-react";
 import { useToast } from "@/src/fsd/shared/ui/toast";
+import { getCodList, type CodRecord } from "@/src/fsd/entities/cod-payment";
+import { CodSettingsForm, CodSettlementPanel } from "@/src/fsd/widgets/cod-desk";
 import { getErrorText } from "@/src/fsd/shared/lib/errors";
 import {
   DELIVERY_STATUS_LABELS,
@@ -12,6 +14,7 @@ import {
   type Delivery,
   type DeliveryStatus,
 } from "../api/deliveries-api";
+import { CodDeliveryBlock } from "./cod-delivery-block";
 import styles from "./deliveries-page.module.css";
 
 function toDateInput(date: Date) {
@@ -59,7 +62,16 @@ export function DeliveriesPage() {
   const [dateTo, setDateTo] = useState(initialRange.dateTo);
   const [status, setStatus] = useState<DeliveryStatus | "">("");
   const [search, setSearch] = useState("");
+  const [forcedCodDelivery, setForcedCodDelivery] = useState("");
   const queryClient = useQueryClient();
+  const codQuery = useQuery({ queryKey: ["cod", "list"], queryFn: getCodList });
+  const codByDelivery = useMemo(() => {
+    const map = new Map<string, CodRecord>();
+    for (const record of codQuery.data?.records ?? []) {
+      if (record.deliveryId && record.status !== "cancelled") map.set(record.deliveryId, record);
+    }
+    return map;
+  }, [codQuery.data]);
 
   const deliveriesQuery = useQuery({
     queryKey: ["deliveries", dateFrom, dateTo, status],
@@ -70,6 +82,7 @@ export function DeliveriesPage() {
     mutationFn: updateDeliveryStatus,
     onSuccess: async () => {
       showToast({ tone: "success", title: "Готово", description: "Статус доставки обновлен." });
+      await queryClient.invalidateQueries({ queryKey: ["cod"] });
       await queryClient.invalidateQueries({ queryKey: ["deliveries"] });
     },
   });
@@ -109,6 +122,14 @@ export function DeliveriesPage() {
           {deliveriesQuery.isFetching ? "Обновляю..." : "Обновить"}
         </button>
       </header>
+
+      <CodSettlementPanel hideWhenEmpty />
+      {codQuery.data?.access.configure ? (
+        <details className={styles.codSettings}>
+          <summary>Настройки оплаты при доставке</summary>
+          <CodSettingsForm />
+        </details>
+      ) : null}
 
       <form className={styles.filters} onSubmit={(event) => event.preventDefault()}>
         <label>
@@ -225,6 +246,16 @@ export function DeliveriesPage() {
                 )}
               </div>
 
+              {codByDelivery.get(delivery.id) && codQuery.data ? (
+                <CodDeliveryBlock
+                  record={codByDelivery.get(delivery.id) as CodRecord}
+                  access={codQuery.data.access}
+                  settings={codQuery.data.settings}
+                  autoOpen={forcedCodDelivery === delivery.id}
+                  onOpened={() => setForcedCodDelivery("")}
+                />
+              ) : null}
+
               {delivery.notes ? <p className={styles.notes}>{delivery.notes}</p> : null}
 
               <footer>
@@ -233,9 +264,17 @@ export function DeliveriesPage() {
                   <select
                     value={delivery.status}
                     disabled={statusMutation.isPending}
-                    onChange={(event) =>
-                      statusMutation.mutate({ id: delivery.id, status: event.target.value as DeliveryStatus })
-                    }
+                    onChange={(event) => {
+                      const next = event.target.value as DeliveryStatus;
+                      const cod = codByDelivery.get(delivery.id);
+                      // Закрыть доставку с неполученным остатком можно только через отметку денег.
+                      if (next === "delivered" && cod?.status === "awaiting_client" && codQuery.data?.settings.requireReceiptOnClose) {
+                        setForcedCodDelivery(delivery.id);
+                        showToast({ tone: "error", title: "Сначала отметьте деньги", description: `Заберите у клиента ${cod.expectedAmount} сом и укажите, сколько получено и как.` });
+                        return;
+                      }
+                      statusMutation.mutate({ id: delivery.id, status: next });
+                    }}
                   >
                     {statusOptions.map(([value, label]) => (
                       <option key={value} value={value}>

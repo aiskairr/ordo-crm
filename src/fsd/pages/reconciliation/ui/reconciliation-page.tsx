@@ -433,14 +433,14 @@ export function ReconciliationPage() {
                   <div className={styles.actSheet}>
                     <div className={styles.actHeader}>
                       <h3>АКТ СВЕРКИ</h3>
-                      <p>взаимных расчетов по состоянию на {details.act.date} между Ordo CRM и {details.act.customerName}</p>
+                      <p>взаимных расчетов по состоянию на {details.act.date} между BelekKassa и {details.act.customerName}</p>
                     </div>
                     <table className={styles.actTable}>
                       <thead>
                         <tr>
                           <th>№</th>
                           <th>Операция</th>
-                          <th>По данным Ordo CRM: дебет</th>
+                          <th>По данным BelekKassa: дебет</th>
                           <th>По данным контрагента: кредит</th>
                         </tr>
                       </thead>
@@ -466,7 +466,7 @@ export function ReconciliationPage() {
                     </table>
                     <div className={styles.signatures}>
                       <div>
-                        <span>От Ordo CRM</span>
+                        <span>От BelekKassa</span>
                         <strong>__________________</strong>
                       </div>
                       <div>

@@ -407,7 +407,7 @@ export function AttendanceTimesheet({ users, records, calendar, payments, schedu
               <div className={styles.printBrand}>
                 <b>O</b>
                 <div>
-                  <span>ORDO CRM · ПОСЕЩАЕМОСТЬ</span>
+                  <span>BELEKKASSA · ПОСЕЩАЕМОСТЬ</span>
                   <h1>Табель рабочего времени</h1>
                   <p>Учёт смен, опозданий и выплат сотрудникам</p>
                 </div>

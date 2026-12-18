@@ -106,7 +106,7 @@ textarea {
   --field-height: 42px;
   --field-font-size: 15px;
   --field-radius: 10px;
-  --field-border: 1px solid var(--border-strong);
+  --field-border: 1px solid #7c8798;
 }
 
 /* Поля внутри поисковых обёрток получают рамку и высоту от обёртки, поэтому исключаем их */

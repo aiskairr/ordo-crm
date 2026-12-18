@@ -1,8 +1,10 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Camera, CreditCard, ImagePlus, LoaderCircle, PackagePlus, ReceiptText, ScanBarcode, Search, Truck, Trash2, UserRound, X } from "lucide-react";
+import { Banknote, Camera, CreditCard, Gift, ImagePlus, LoaderCircle, Minus, PackagePlus, Plus, ReceiptText, ScanBarcode, Search, Truck, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BrowserMultiFormatReader, type IScannerControls } from "@zxing/browser";
+import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import type { Customer } from "@/src/fsd/entities/customer";
 import type { Product } from "@/src/fsd/entities/product";
 import { StatusPanel } from "@/src/fsd/shared/ui/status";
@@ -15,7 +17,7 @@ import { KG_PHONE_PREFIX, formatKgPhone, isCompleteKgPhone } from "@/src/fsd/sha
 import { readLocalUiSettings } from "@/src/fsd/widgets/app-shell/model/ui-settings";
 import { printSalesReceipt, type SalesReceiptData } from "@/src/fsd/features/print-sales-receipt";
 import type { CurrentSalesUser, PaymentTypeOption, RetailStore, SalesConfig, SelectOption } from "@/src/fsd/pages/sales/api/sales-api";
-import { calculateSale, createOrder, getCustomers, getProducts } from "@/src/fsd/pages/sales/api/sales-api";
+import { createOrder, getCustomers, getProducts } from "@/src/fsd/pages/sales/api/sales-api";
 import styles from "./sale-composer.module.css";
 
 type BranchKey = "ayu" | "besh";
@@ -87,6 +89,9 @@ type CreatedOrderResult = {
   delivery?: {
     error?: string;
   } | null;
+  cod?: {
+    error?: string;
+  } | null;
 };
 
 type SuccessModalState = SalesReceiptData & {
@@ -138,6 +143,8 @@ type SalesDraft = {
   deliveryTime: string;
   deliveryAddress: string;
   deliveryNotes: string;
+  /** Остаток отдаст доставщику при доставке (учёт оплаты при доставке). */
+  codByCourier: boolean;
   loyaltyRedemption: string;
   items: OrderItem[];
 };
@@ -145,6 +152,8 @@ type SalesDraft = {
 const salesDraftKey = "ordo-crm:sales-draft-v2";
 const debtDraftKey = "ordo-crm:debt-sale-draft-v1";
 const maxReceiptPhotos = 10;
+// Подарок продаётся по 1 сому (как GIFT_PRICE_SOM на сервере) и входит в сумму чека
+const giftPriceSom = 1;
 const branches: Record<BranchKey, string> = {
   ayu: "Аю-Гранд",
   besh: "Беш-Сары",
@@ -176,6 +185,7 @@ const emptyDraft: SalesDraft = {
   deliveryTime: "",
   deliveryAddress: "",
   deliveryNotes: "",
+  codByCourier: true,
   loyaltyRedemption: "0",
   items: [],
 };
@@ -237,7 +247,7 @@ function normalizeCreatedOrderResult(
       isGift: row.isGift === true,
     };
   });
-  const calculatedBaseTotal = receiptItems.reduce((sum, item) => sum + (item.isGift ? 0 : item.lineTotal), 0);
+  const calculatedBaseTotal = receiptItems.reduce((sum, item) => sum + item.lineTotal, 0);
 
   return {
     documentName,
@@ -493,6 +503,16 @@ export function SaleComposer({
     }
   };
 
+  // Одна кнопка «Сфоткать»: на телефоне и планшете открывается камера устройства, на ПК встроенное окно с веб-камерой
+  const takeReceiptPhoto = () => {
+    const isTouchDevice = window.matchMedia("(pointer: coarse)").matches;
+    if (isTouchDevice) {
+      cameraInputRef.current?.click();
+      return;
+    }
+    void openWebCamera();
+  };
+
   const captureReceiptPhoto = async () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) {
@@ -544,14 +564,8 @@ export function SaleComposer({
   const branchName = selectedStore?.name || branches[branchKey];
   const branchIds = branchIdsFromStore(selectedStore);
   const visibleEmployees = employees.filter((employee) => employeeMatchesBranches(employee, branchIds));
-  const canChooseEmployee = currentUser?.role === "admin" || currentUser?.role === "owner";
-  const currentEmployee = findCurrentEmployee(visibleEmployees, currentUser);
-  const selectedEmployee = canChooseEmployee
-    ? visibleEmployees.find((employee) => employee.id === draft.employeeHref || employee.href === draft.employeeHref)
-      ?? currentEmployee
-      ?? visibleEmployees[0]
-      ?? null
-    : currentEmployee;
+  // Продавец фиксируется за вошедшим пользователем: выбирать сотрудника и точку вручную не нужно
+  const selectedEmployee = findCurrentEmployee(visibleEmployees, currentUser);
   const visibleTypes = visiblePaymentTypes(paymentTypes, draft.paymentScenario);
   const selectedPaymentType = paymentTypes.find((paymentType) => paymentType.id === draft.paymentTypeHref) ?? visibleTypes[0];
   const secondPaymentType = paymentTypes.find((paymentType) => paymentType.id === draft.secondPaymentTypeHref);
@@ -634,11 +648,6 @@ export function SaleComposer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerQuery, draft.customerMode, branchName]);
 
-  const calculateMutation = useMutation({
-    mutationFn: calculateSale,
-    onSuccess: (data) => setCalculation(data && typeof data === "object" ? (data as Record<string, unknown>) : null),
-  });
-
   const orderMutation = useMutation({
     mutationFn: createOrder,
     onSuccess: async (result) => {
@@ -677,6 +686,9 @@ export function SaleComposer({
       }
       if (created.delivery?.error) {
         showToast({ tone: "error", title: "Задача доставки не создана", description: created.delivery.error });
+      }
+      if (created.cod?.error) {
+        showToast({ tone: "error", title: "Учёт оплаты при доставке не создан", description: created.cod.error });
       }
       setDraft(mode === "debt" ? { ...emptyDraft, paymentScenario: "debt", customerMode: "new" } : emptyDraft);
       setCalculation(null);
@@ -785,44 +797,42 @@ export function SaleComposer({
       .catch((error) => showToast({ tone: "error", title: "Не удалось найти товар", description: getErrorText(error) }));
   };
 
-  // Сканирование камерой: BarcodeDetector доступен в Chrome и на Android; при закрытии камера выключается
+  // Сканирование камерой на ZXing: работает в Chrome, Android и iPhone (Safari), где нет BarcodeDetector.
+  // При закрытии окна или найденном коде камера выключается.
   useEffect(() => {
     if (!cameraScanOpen) return;
-    type Detector = { detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> };
-    const DetectorCtor = (window as unknown as { BarcodeDetector?: new (options: { formats: string[] }) => Detector }).BarcodeDetector;
-    if (!DetectorCtor || !navigator.mediaDevices?.getUserMedia) return;
-    let stream: MediaStream | null = null;
-    let timer: number | undefined;
+    const video = cameraVideoRef.current;
+    if (!video) return;
+    const hints = new Map<DecodeHintType, unknown>([
+      [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.CODE_128, BarcodeFormat.CODE_39, BarcodeFormat.QR_CODE]],
+    ]);
+    const reader = new BrowserMultiFormatReader(hints);
     let stopped = false;
-    const detector = new DetectorCtor({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "qr_code"] });
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
-      .then((media) => {
-        if (stopped) {
-          media.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        stream = media;
-        if (cameraVideoRef.current) cameraVideoRef.current.srcObject = media;
-        timer = window.setInterval(() => {
-          const video = cameraVideoRef.current;
-          if (!video || video.readyState < 2) return;
-          void detector.detect(video).then((codes) => {
-            const code = codes[0]?.rawValue;
-            if (!code || stopped) return;
-            stopped = true;
-            setCameraScanOpen(false);
-            scanBarcode(code);
-          }).catch(() => undefined);
-        }, 500);
+    let controls: IScannerControls | null = null;
+    const stopCamera = () => {
+      stopped = true;
+      controls?.stop();
+    };
+    reader
+      .decodeFromConstraints({ video: { facingMode: { ideal: "environment" } }, audio: false }, video, (result) => {
+        if (!result || stopped) return;
+        const code = result.getText();
+        stopCamera();
+        setCameraScanOpen(false);
+        scanBarcode(code);
+      })
+      .then((scannerControls) => {
+        controls = scannerControls;
+        if (stopped) scannerControls.stop();
       })
       .catch((error) => {
+        if (stopped) return;
+        stopped = true;
         setCameraScanOpen(false);
         showToast({ tone: "error", title: "Не удалось открыть камеру", description: getErrorText(error) });
       });
     return () => {
-      stopped = true;
-      if (timer !== undefined) window.clearInterval(timer);
-      stream?.getTracks().forEach((track) => track.stop());
+      stopCamera();
     };
     // scanBarcode меняется при каждом рендере, поэтому запускаем сканирование только при открытии окна
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -850,7 +860,7 @@ export function SaleComposer({
             ...item,
             isGift: gift,
             regularPrice: gift ? currentPrice || item.regularPrice || 0 : item.regularPrice,
-            productPrice: gift ? 0 : item.regularPrice || currentPrice,
+            productPrice: gift ? giftPriceSom : item.regularPrice || currentPrice,
           };
         }
         return { ...item, [field]: value, ...(field === "productPrice" ? { priceManual: true } : {}) };
@@ -858,8 +868,12 @@ export function SaleComposer({
     }));
   };
 
+  // Поля клиента и доставка нужны, только когда клиент известен: новый или выбранный из поиска. В рознице их нет.
+  // Даже если доставка осталась включённой в черновике, без клиента она не используется.
+  const customerReady = draft.customerMode === "new" || (draft.customerMode === "existing" && Boolean(draft.customerHref));
+  const deliveryOn = draft.deliveryEnabled && customerReady;
   const deliveryDateTime =
-    draft.deliveryEnabled && draft.deliveryDate && draft.deliveryTime ? new Date(`${draft.deliveryDate}T${draft.deliveryTime}:00`).toISOString() : "";
+    deliveryOn && draft.deliveryDate && draft.deliveryTime ? new Date(`${draft.deliveryDate}T${draft.deliveryTime}:00`).toISOString() : "";
   const payload = {
     items: draft.items,
     cashPrepayment: draft.cashPrepayment,
@@ -894,23 +908,17 @@ export function SaleComposer({
     customerPhone: draft.customerPhone.trim(),
     customerAddress: (draft.customerAddress || draft.deliveryAddress).trim(),
     delivery: {
-      enabled: draft.deliveryEnabled,
+      enabled: deliveryOn,
+      // Остаток по продаже с доставкой забирает доставщик — система ведёт его как долг до сдачи в кассу.
+      codEnabled: deliveryOn && draft.paymentScenario === "debt" && draft.codByCourier,
       scheduledAt: deliveryDateTime,
       address: draft.deliveryAddress.trim(),
       customerPhoneSecondary: draft.deliveryPhoneSecondary.trim(),
       notes: draft.deliveryNotes.trim(),
-      items: draft.deliveryEnabled
+      items: deliveryOn
         ? draft.items.filter((item) => item.deliverySelected !== false).map((item) => ({ name: item.productName, code: item.productCode, quantity: item.quantity }))
         : [],
     },
-  };
-
-  const runCalculation = () => {
-    if (!draft.items.length) {
-      setCalculation(null);
-      return;
-    }
-    calculateMutation.mutate(payload);
   };
 
   const validateBeforeSubmit = () => {
@@ -944,7 +952,10 @@ export function SaleComposer({
       throw new Error("Введите ФИО клиента и телефон в формате +996 XXX XXX XXX.");
     }
     if (draft.customerMode === "existing" && !draft.customerHref) throw new Error("Выберите существующего клиента.");
-    if (draft.deliveryEnabled && (!draft.deliveryDate || !draft.deliveryTime || !draft.deliveryAddress.trim())) throw new Error("Заполните дату, время и адрес доставки.");
+    if (mode === "sales" && draft.paymentScenario === "debt" && !deliveryOn) {
+      throw new Error("Остаток без доставки оформляется в разделе «Продать в долг». Включите доставку или выберите другой способ оплаты.");
+    }
+    if (deliveryOn && (!draft.deliveryDate || !draft.deliveryTime || !draft.deliveryAddress.trim())) throw new Error("Заполните дату, время и адрес доставки.");
   };
 
   const openConfirmModal = () => {
@@ -965,7 +976,7 @@ export function SaleComposer({
         name: item.productName,
         quantity: item.quantity,
         price: Number(item.productPrice) || 0,
-        lineTotal: item.isGift ? 0 : (Number(item.productPrice) || 0) * item.quantity,
+        lineTotal: (Number(item.productPrice) || 0) * item.quantity,
         isGift: item.isGift,
       })),
     });
@@ -1002,12 +1013,6 @@ export function SaleComposer({
   }, [customerSearchMutation.error, showToast]);
 
   useEffect(() => {
-    if (calculateMutation.error) {
-      showToast({ tone: "error", title: "Ошибка расчета", description: getErrorText(calculateMutation.error) });
-    }
-  }, [calculateMutation.error, showToast]);
-
-  useEffect(() => {
     if (orderMutation.error) {
       showToast({ tone: "error", title: "Ошибка создания документа", description: getErrorText(orderMutation.error) });
     }
@@ -1030,56 +1035,9 @@ export function SaleComposer({
         />
       ) : null}
 
-      <section className={styles.panel}>
-        <h2>Точка продаж и сотрудник</h2>
-        <div className={styles.formGrid}>
-          <label>
-            Точка продаж
-            <select
-              value={selectedStore?.id ?? selectedStore?.href ?? ""}
-              onChange={(event) => {
-                const nextStore = availableRetailStores.find((store) => store.id === event.target.value || store.href === event.target.value) ?? null;
-                const nextBranchKey = branchKeyFromStoreName(nextStore?.name || "");
-                const nextBranchIds = branchIdsFromStore(nextStore);
-                const nextEmployees = employees.filter((employee) => employeeMatchesBranches(employee, nextBranchIds));
-                const currentEmployeeInNextBranch = nextEmployees.find((employee) => employee.id === draft.employeeHref || employee.href === draft.employeeHref);
-                const nextCurrentEmployee = findCurrentEmployee(nextEmployees, currentUser);
-                const nextEmployee = canChooseEmployee
-                  ? currentEmployeeInNextBranch ?? nextCurrentEmployee ?? nextEmployees[0] ?? null
-                  : nextCurrentEmployee;
-                setDraft((current) => ({
-                  ...current,
-                  retailStoreHref: event.target.value,
-                  branchKey: nextBranchKey,
-                  employeeHref: nextEmployee?.id || nextEmployee?.href || "",
-                }));
-              }}
-            >
-              {availableRetailStores.map((store) => (
-                <option key={store.id} value={store.id}>
-                  {store.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {canChooseEmployee ? (
-            <label>
-              Сотрудник
-              <select value={selectedEmployee?.id ?? selectedEmployee?.href ?? ""} onChange={(event) => updateDraft("employeeHref", event.target.value)}>
-                {visibleEmployees.length ? visibleEmployees.map((employee) => (
-                  <option key={employee.id} value={employee.id}>
-                    {employee.name}
-                  </option>
-                )) : <option value="">Нет сотрудников для этой точки</option>}
-              </select>
-            </label>
-          ) : (
-            <label>
-              Сотрудник
-              <input value={selectedEmployee?.name || currentUser?.name || ""} readOnly />
-            </label>
-          )}
-          {salesChannels.length ? (
+      {salesChannels.length ? (
+        <section className={styles.panel}>
+          <div className={styles.formGrid}>
             <label>
               Канал продаж
               <select value={selectedSalesChannel?.id ?? selectedSalesChannel?.href ?? ""} onChange={(event) => updateDraft("salesChannelHref", event.target.value)}>
@@ -1090,12 +1048,116 @@ export function SaleComposer({
                 ))}
               </select>
             </label>
-          ) : null}
-        </div>
-      </section>
+          </div>
+        </section>
+      ) : null}
 
       <section className={styles.panel}>
         <h2>Товары</h2>
+        {draft.items.length ? (
+          <div className={styles.items}>
+            {draft.items.map((item) => (
+              <div key={item.localId} className={styles.itemRow}>
+                <div className={styles.itemHead}>
+                  <div className={styles.itemProduct}>
+                    <span>Товар</span>
+                    <strong>{item.productName}</strong>
+                    {item.productCode ? <small>Код: {item.productCode}</small> : null}
+                  </div>
+                  <div className={styles.itemActions}>
+                    <button
+                      type="button"
+                      className={styles.iconToggle}
+                      aria-pressed={item.isGift}
+                      aria-label={`Подарок: ${item.productName}`}
+                      title={item.isGift ? "Подарок: включен" : "Отметить как подарок"}
+                      onClick={() => updateItem(item.localId, "isGift", !item.isGift)}
+                    >
+                      <Gift size={16} />
+                    </button>
+                    {deliveryOn ? (
+                      <button
+                        type="button"
+                        className={styles.chipToggle}
+                        aria-pressed={item.deliverySelected !== false}
+                        onClick={() => updateItem(item.localId, "deliverySelected", item.deliverySelected === false)}
+                      >
+                        Доставка
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={styles.removeItem}
+                      aria-label={`Удалить товар ${item.productName}`}
+                      title="Удалить товар"
+                      onClick={() => setDraft((current) => ({ ...current, items: current.items.filter((row) => row.localId !== item.localId) }))}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </div>
+                <div className={styles.itemFields}>
+                <label className={styles.itemNumberField}>
+                  <span>Цена за 1 шт., сом</span>
+                  <div>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      inputMode="decimal"
+                      aria-label={`Цена за одну штуку товара ${item.productName}, сом`}
+                      value={item.productPrice}
+                      disabled={item.isGift}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => updateItem(
+                        item.localId,
+                        "productPrice",
+                        event.target.value === "" ? "" : Number(event.target.value),
+                      )}
+                    />
+                    <b>сом</b>
+                  </div>
+                </label>
+                <label className={styles.itemNumberField}>
+                  <span>Количество, шт.</span>
+                  <div className={styles.qtyStepper}>
+                    <button
+                      type="button"
+                      aria-label={`Уменьшить количество товара ${item.productName}`}
+                      disabled={item.quantity <= 1}
+                      onClick={() => updateItem(item.localId, "quantity", Math.max(1, item.quantity - 1))}
+                    >
+                      <Minus size={16} />
+                    </button>
+                    <ClearableNumberInput
+                      min="1"
+                      step="1"
+                      inputMode="numeric"
+                      aria-label={`Количество товара ${item.productName}, штук`}
+                      value={item.quantity}
+                      emptyValue={1}
+                      onValueChange={(quantity) => updateItem(item.localId, "quantity", quantity)}
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Увеличить количество товара ${item.productName}`}
+                      onClick={() => updateItem(item.localId, "quantity", item.quantity + 1)}
+                    >
+                      <Plus size={16} />
+                    </button>
+                  </div>
+                </label>
+                </div>
+                <div className={styles.itemLineTotal}>
+                  <span>Сумма позиции</span>
+                  <strong>{money((Number(item.productPrice) || 0) * item.quantity)}</strong>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {/* Поиск стоит под списком: с каждой добавленной позицией он смещается вниз */}
         <div className={styles.searchLine}>
           <Search size={18} />
           <input
@@ -1110,9 +1172,8 @@ export function SaleComposer({
             aria-label="Сканировать камерой"
             title="Сканировать камерой"
             onClick={() => {
-              const supported = Boolean((window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector) && Boolean(navigator.mediaDevices?.getUserMedia);
-              if (!supported) {
-                showToast({ tone: "error", title: "Камера недоступна", description: "Сканирование камерой работает в Chrome или на Android. Для сканирования используйте USB-сканер." });
+              if (!navigator.mediaDevices?.getUserMedia) {
+                showToast({ tone: "error", title: "Камера недоступна", description: "Камера работает только по https или localhost. Откройте CRM по защищенному адресу или используйте USB-сканер." });
                 return;
               }
               setCameraScanOpen(true);
@@ -1141,82 +1202,13 @@ export function SaleComposer({
           </div>
         ) : null}
 
-        {draft.items.length ? (
-          <div className={styles.items}>
-            {draft.items.map((item) => (
-              <div key={item.localId} className={styles.itemRow}>
-                <div className={styles.itemProduct}>
-                  <span>Товар</span>
-                  <strong>{item.productName}</strong>
-                  {item.productCode ? <small>Код: {item.productCode}</small> : null}
-                </div>
-                <label className={styles.itemNumberField}>
-                  <span>Количество, шт.</span>
-                  <div>
-                    <ClearableNumberInput
-                      min="1"
-                      step="1"
-                      inputMode="numeric"
-                      aria-label={`Количество товара ${item.productName}, штук`}
-                      value={item.quantity}
-                      emptyValue={1}
-                      onValueChange={(quantity) => updateItem(item.localId, "quantity", quantity)}
-                    />
-                    <b>шт.</b>
-                  </div>
-                </label>
-                <label className={styles.itemNumberField}>
-                  <span>Цена за 1 шт., сом</span>
-                  <div>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      inputMode="decimal"
-                      aria-label={`Цена за одну штуку товара ${item.productName}, сом`}
-                      value={item.productPrice}
-                      disabled={item.isGift}
-                      onFocus={(event) => event.currentTarget.select()}
-                      onChange={(event) => updateItem(
-                        item.localId,
-                        "productPrice",
-                        event.target.value === "" ? "" : Number(event.target.value),
-                      )}
-                    />
-                    <b>сом</b>
-                  </div>
-                </label>
-                <div className={styles.itemLineTotal}>
-                  <span>Сумма позиции</span>
-                  <strong>{item.isGift ? "Подарок" : money((Number(item.productPrice) || 0) * item.quantity)}</strong>
-                </div>
-                <label className={styles.gift}>
-                  <input type="checkbox" checked={item.isGift} onChange={(event) => updateItem(item.localId, "isGift", event.target.checked)} />
-                  Подарок
-                </label>
-                {draft.deliveryEnabled ? (
-                  <label className={styles.gift}>
-                    <input
-                      type="checkbox"
-                      checked={item.deliverySelected !== false}
-                      onChange={(event) => updateItem(item.localId, "deliverySelected", event.target.checked)}
-                    />
-                    Доставка
-                  </label>
-                ) : null}
-                <button type="button" onClick={() => setDraft((current) => ({ ...current, items: current.items.filter((row) => row.localId !== item.localId) }))}>
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
+        {!draft.items.length ? (
           <div className={styles.emptyState}>
             <PackagePlus size={34} />
             <strong>Товары пока не добавлены</strong>
             <span>Начните с поиска по названию, SKU или штрихкоду. Добавленные позиции появятся здесь.</span>
           </div>
-        )}
+        ) : null}
       </section>
 
       <section className={styles.panel}>
@@ -1245,6 +1237,7 @@ export function SaleComposer({
               ["cash", "Наличные"],
               ["bank", "Банк"],
               ["mixed", "Смешанная"],
+              ...(deliveryOn || draft.paymentScenario === "debt" ? [["debt", "Задаток + остаток при доставке"]] : []),
             ].map(([value, label]) => (
               <button key={value} type="button" className={draft.paymentScenario === value ? styles.segmentActive : ""} onClick={() => setScenario(value as PaymentScenario)}>
                 {label}
@@ -1443,7 +1436,7 @@ export function SaleComposer({
               <input value={draft.customerAddress} onChange={(event) => updateDraft("customerAddress", event.target.value)} />
             </label>
           </div>
-        ) : draft.customerMode !== "retail" || draft.deliveryEnabled ? (
+        ) : customerReady ? (
           <div className={styles.formGrid}>
             <label>
               Клиент
@@ -1459,6 +1452,7 @@ export function SaleComposer({
             </label>
           </div>
         ) : null}
+        {customerReady ? (
         <label className={styles.deliveryToggle}>
           <input
             type="checkbox"
@@ -1477,7 +1471,8 @@ export function SaleComposer({
           </span>
           <small>{draft.deliveryEnabled ? "Будет создана задача доставки" : "Без доставки"}</small>
         </label>
-        {draft.deliveryEnabled ? (
+        ) : null}
+        {deliveryOn ? (
           <div className={styles.formGrid}>
             <label>
               Дата
@@ -1505,6 +1500,20 @@ export function SaleComposer({
               <input value={draft.deliveryNotes} onChange={(event) => updateDraft("deliveryNotes", event.target.value)} />
             </label>
           </div>
+        ) : null}
+        {deliveryOn && draft.paymentScenario === "debt" ? (
+          <label className={styles.deliveryToggle}>
+            <input type="checkbox" checked={draft.codByCourier} onChange={(event) => updateDraft("codByCourier", event.target.checked)} />
+            <span>
+              <Banknote size={18} />
+              Остаток отдаст доставщику
+            </span>
+            <small>
+              {draft.codByCourier
+                ? `Доставщик заберёт ${money(Number(calculation?.installmentBase ?? 0))} при доставке и сдаст в кассу`
+                : "Остаток останется долгом клиента без контроля доставщика"}
+            </small>
+          </label>
         ) : null}
       </section>
 
@@ -1550,11 +1559,7 @@ export function SaleComposer({
             </div>
           </div>
           <div className={styles.receiptActions}>
-            <button type="button" onClick={openWebCamera}>
-              <Camera size={17} />
-              Веб-камера
-            </button>
-            <button type="button" onClick={() => cameraInputRef.current?.click()}>
+            <button type="button" onClick={takeReceiptPhoto}>
               <Camera size={17} />
               Сфоткать
             </button>
@@ -1603,10 +1608,6 @@ export function SaleComposer({
           />
         </section>
         <div className={styles.summaryActions}>
-          <button type="button" onClick={runCalculation} disabled={!draft.items.length || calculateMutation.isPending}>
-            <PackagePlus size={18} />
-            {calculateMutation.isPending ? "Считаю..." : "Рассчитать"}
-          </button>
           <button
             type="button"
             onClick={() => {
@@ -1669,7 +1670,7 @@ export function SaleComposer({
                   <strong>{index + 1}. {item.name}</strong>
                   <div>
                     <span>Количество <b>{new Intl.NumberFormat("ru-RU").format(item.quantity)} шт.</b></span>
-                    <span>Цена за 1 шт. <b>{item.isGift ? "Подарок" : money(item.price)}</b></span>
+                    <span>Цена за 1 шт. <b>{money(item.price)}</b></span>
                     <span>Сумма <b>{money(item.lineTotal)}</b></span>
                   </div>
                 </article>

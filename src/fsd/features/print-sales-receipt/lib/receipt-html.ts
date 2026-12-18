@@ -54,10 +54,8 @@ export function buildSalesReceiptHtml(data: SalesReceiptData) {
   const isReturn = data.receiptKind === "return";
   const documentNumber = data.documentNumber.trim() || "-";
   const items = data.items.map((item, index) => {
-    const calculation = item.isGift
-      ? "ПОДАРОК"
-      : `${formatMoney(item.price)} x ${formatQuantity(item.quantity)}`;
-    const lineTotal = item.isGift ? "0,00" : formatMoney(item.lineTotal);
+    const calculation = `${formatMoney(item.price)} x ${formatQuantity(item.quantity)}`;
+    const lineTotal = formatMoney(item.lineTotal);
     return `
       <section class="receipt-item">
         <div class="item-name">${index + 1}. ${escapeHtml(item.name || "Товар")}</div>

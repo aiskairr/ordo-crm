@@ -5,7 +5,7 @@ export const metadata: Metadata = {
     default: "Super Admin — ORDO Control",
     template: "%s — ORDO Control",
   },
-  description: "Изолированная панель владельца ORDO CRM",
+  description: "Изолированная панель владельца BELEKKASSA",
   robots: { index: false, follow: false },
 };
 

@@ -314,12 +314,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </button>
         <div className={styles.logo}>
           <span className={styles.logoCompact} aria-hidden="true">
-            O
+            B
           </span>
           <span className={styles.logoFull}>
             <span className={styles.logoWordmark}>
-              <strong>Ordo</strong>
-              <em>CRM</em>
+              <strong>Belek</strong>
+              <em>Kassa</em>
             </span>
           </span>
         </div>

@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# COD (оплата при доставке) - локальные данные
+/.ordo-data/cod-payments.json

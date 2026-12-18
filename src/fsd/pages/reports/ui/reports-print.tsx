@@ -110,9 +110,9 @@ function WaybillPrint({ row }: { row: ReportRow }) {
               <td>{index + 1}</td>
               <td>{product.code || "-"}</td>
               <td>{product.name}</td>
-              <td>{product.isGift ? "Подарок" : money(product.price)}</td>
+              <td>{money(product.price)}</td>
               <td>{qty(product.quantity)}</td>
-              <td>{product.isGift ? money(0) : money(product.sum)}</td>
+              <td>{money(product.sum)}</td>
             </tr>
           ))}
         </tbody>
@@ -202,9 +202,9 @@ function ReportPrint({ rows, totals, canViewProfit, reportTitle, dateFrom, dateT
                   <tr className={styles.reportProductRow} key={`${row.id}-${product.code}-${index}`}>
                     <td>{product.code || "-"}</td>
                     <td colSpan={productNameColSpan}>{product.name}</td>
-                    <td>{product.isGift ? "Подарок" : money(product.price)}</td>
+                    <td>{money(product.price)}</td>
                     <td>{qty(product.quantity)}</td>
-                    <td>{product.isGift ? money(0) : money(product.sum)}</td>
+                    <td>{money(product.sum)}</td>
                     <td>{row.paymentType || "-"}</td>
                     <td>{money(row.paid)}</td>
                     <td>{money(row.unpaid)}</td>

@@ -65,8 +65,8 @@ export default function HomePage() {
       <motion.div className={styles.shell} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
         <header className={styles.topbar}>
           <Link href="/" className={styles.brand}>
-            <span className={styles.brandWord}>Ordo</span>
-            <span className={styles.brandAccent}>CRM</span>
+            <span className={styles.brandWord}>Belek</span>
+            <span className={styles.brandAccent}>Kassa</span>
           </Link>
           <nav className={styles.nav}>
             {navItems.map((item) => (
@@ -123,7 +123,7 @@ export default function HomePage() {
             <motion.div className={styles.heroMediaFrame} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.18, duration: 0.55 }}>
               <Image
                 src="/landing-hero.png"
-                alt="Интерфейс Ordo CRM"
+                alt="Интерфейс BelekKassa"
                 fill
                 priority
                 sizes="(max-width: 1024px) 100vw, 50vw"
@@ -145,7 +145,7 @@ export default function HomePage() {
         <section id="overview" className={styles.mosaic}>
           <motion.article className={`${styles.panel} ${styles.panelDark}`} {...fadeUp}>
             <span className={styles.panelTag}>Что это</span>
-            <h2>Система для магазина, где МойСклад остается базой, а Ordo CRM закрывает реальную операционку.</h2>
+            <h2>Система для магазина, где МойСклад остается базой, а BelekKassa закрывает реальную операционку.</h2>
             <p>
               Тут не про лишнюю витрину. Тут про быстрый рабочий слой для продавца,
               управляющего, бухгалтера и логиста.
@@ -188,7 +188,7 @@ export default function HomePage() {
             <span className={styles.panelTag}>Проблема</span>
             <h3>Когда продажи, чеки, доставки и отчеты живут в разных местах, магазин начинает терять скорость.</h3>
             <p>
-              Ordo CRM собирает это в один поток: создать документ, отправить чек, проконтролировать доставку, увидеть результат.
+              BelekKassa собирает это в один поток: создать документ, отправить чек, проконтролировать доставку, увидеть результат.
             </p>
           </motion.article>
 

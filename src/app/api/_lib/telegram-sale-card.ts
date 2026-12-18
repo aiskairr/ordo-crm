@@ -115,7 +115,7 @@ export async function renderTelegramSaleCard(data: TelegramSaleCardData) {
 
       <rect x="90" y="${footerY}" width="820" height="80" rx="24" fill="${hasBanner ? bannerFooterColor : "#eaf0ff"}"/>
       <text x="500" y="${footerY + 50}" fill="${hasBanner ? bannerTextColor : "#315aa9"}" font-size="25" font-weight="700" text-anchor="middle">${escapeXml(data.footerLabel || "Наличная продажа без фото чека")}</text>
-      <text x="500" y="930" fill="#8290aa" font-size="20" font-weight="700" text-anchor="middle">ORDO CRM</text>
+      <text x="500" y="930" fill="#8290aa" font-size="20" font-weight="700" text-anchor="middle">BELEKKASSA</text>
     </svg>
   `;
   return sharp(Buffer.from(svg)).png().toBuffer();

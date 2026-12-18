@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Ordo CRM",
-    short_name: "Ordo CRM",
+    name: "BelekKassa",
+    short_name: "BelekKassa",
     description: "CRM для продаж, сотрудников и операционных процессов",
     start_url: "/sales",
     scope: "/",

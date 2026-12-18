@@ -147,7 +147,7 @@ function receiptDataFromReport(row: ReportRow): SalesReceiptData {
   const sourceDocumentNumber = isReturn
     ? row.comment.match(/из документа\s+([^\n.]+)/iu)?.[1]?.trim()
     : undefined;
-  const productTotal = products.reduce((sum, product) => sum + (product.isGift ? 0 : Number(product.sum) || 0), 0);
+  const productTotal = products.reduce((sum, product) => sum + (Number(product.sum) || 0), 0);
 
   return {
     receiptKind: isReturn ? "return" : "sale",
@@ -663,7 +663,7 @@ export function ReportsPage() {
                           <td>{product.code || "-"}</td>
                           <td>{product.name}</td>
                           <td>
-                            {product.isGift ? "Подарок" : formatSom(product.price)}
+                            {formatSom(product.price)}
                             {!product.isGift && Number(product.exchangeRate) > 1 ? (
                               <small className={styles.currencyHint}>{formatQuantity(Number(product.sourcePrice))} {product.currencyIsoCode || "USD"} × {product.exchangeRate}</small>
                             ) : null}
@@ -673,7 +673,7 @@ export function ReportsPage() {
                           </td>
                           <td>{formatQuantity(product.quantity)}</td>
                           <td>
-                            {product.isGift ? formatSom(0) : formatSom(product.sum)}
+                            {formatSom(product.sum)}
                             {!product.isGift && Number(product.exchangeRate) > 1 ? (
                               <small className={styles.currencyHint}>{formatQuantity(Number(product.sourceSum))} {product.currencyIsoCode || "USD"} × {product.exchangeRate}</small>
                             ) : null}

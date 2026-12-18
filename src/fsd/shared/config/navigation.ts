@@ -10,10 +10,11 @@ export type NavItem = {
 };
 
 const ALL_NAV_ITEMS: NavItem[] = [
-  { title: "Продажи", href: "/sales", permission: "sales", isReact: true, group: "sales" },
+  { title: "Касса", href: "/sales", permission: "sales", isReact: true, group: "sales" },
   { title: "Продать в долг", href: "/debt-sale", permission: "debtSale", isReact: true, group: "sales" },
   { title: "Доставки", href: "/deliveries", permission: "deliveries", isReact: true, group: "sales" },
   { title: "Посещаемость", href: "/attendance", permission: "attendance", isReact: true, group: "admin", feature: "attendance" },
+  { title: "Оплата при доставке", href: "/delivery-cash", permission: "reports", isReact: true, group: "finance" },
   { title: "Отчетность", href: "/reports", permission: "reports", isReact: true, group: "finance" },
   { title: "Банковские комиссии", href: "/bank-commissions", permission: "bankCommissions", isReact: true, group: "finance" },
   { title: "Расходы", href: "/expenses", permission: "expenses", isReact: true, group: "finance", feature: "expenses" },

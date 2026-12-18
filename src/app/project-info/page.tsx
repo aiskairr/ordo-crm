@@ -118,7 +118,7 @@ export default function ProjectInfoPage() {
     <main className={styles.page}>
       <header className={styles.topbar}>
         <Link href="/" className={styles.logo}>
-          <Image src="/ordo-logo.svg" alt="Ordo CRM" width={142} height={44} priority />
+          <Image src="/ordo-logo.svg" alt="BelekKassa" width={142} height={44} priority />
         </Link>
         <nav>
           <a href="#problems">Проблемы</a>
@@ -220,7 +220,7 @@ export default function ProjectInfoPage() {
       <section className={styles.blueBand}>
         <div>
           <span>Главный месседж</span>
-          <h2>МойСклад хранит документы. Ordo CRM делает магазин быстрым и понятным.</h2>
+          <h2>МойСклад хранит документы. BelekKassa делает магазин быстрым и понятным.</h2>
         </div>
         <p>Для продавца это скорость. Для владельца это контроль. Для клиента это аккуратный сервис.</p>
       </section>

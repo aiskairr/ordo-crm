@@ -4,12 +4,12 @@ import { Providers } from "./providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Ordo CRM",
+  title: "BelekKassa",
   description: "CRM для продаж, сотрудников и операционных процессов",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    title: "Ordo CRM",
+    title: "BelekKassa",
     statusBarStyle: "black-translucent",
   },
   icons: {
