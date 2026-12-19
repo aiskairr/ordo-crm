@@ -552,6 +552,7 @@ function shouldUseLegacyBackend(request: NextRequest, parts: string[]) {
     "report",
     "expenses",
     "deliveries",
+    "cod",
     "attendance",
     "loyalty",
     "reconciliation",
@@ -720,6 +721,10 @@ async function supabaseGet(apiPath: string, params: Record<string, string>) {
 
 async function supabaseRpc(name: string, payload: JsonRecord) {
   return supabaseFetch(`/rest/v1/rpc/${name}`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+function isMoySkladHref(value: unknown) {
+  return /^https:\/\/api\.moysklad\.ru\/api\/remap\//i.test(asString(value).trim());
 }
 
 function getAttributeHref(attribute: string, documentType: string) {
@@ -2841,6 +2846,8 @@ function getPaymentRate(provider: string, months: number, explicitRate?: number)
 }
 
 function shouldCreateRetailDemand(calculation: JsonRecord) {
+  // Остаток при доставке: часть суммы ещё не оплачена, поэтому нужна отгрузка, а не розничная продажа.
+  if (asNumber(calculation.codRemainder) > 0) return false;
   const paymentName = asString(calculation.paymentType).toLowerCase();
   return !paymentName.includes("долг");
 }
@@ -2912,11 +2919,16 @@ function calculateDraft(draft: JsonRecord) {
   if (loyaltyRedemption > maxLoyaltyRedemption) throw new Response(`Можно списать бонусами не больше ${maxLoyaltyRedemption} сом.`, { status: 400 });
   const payableTotal = roundMoney(baseTotal - loyaltyRedemption);
   const paymentPartsTotal = hasPaymentParts ? roundMoney(paymentParts.reduce((sum, part) => sum + part.amount, 0)) : 0;
-  const prepaidTotal = hasPaymentParts ? paymentPartsTotal : roundMoney(cashPrepayment + transferPrepayment);
+  // Остаток при доставке (для способов «наличные» и «банк»): сразу оплачивается сумма минус остаток, остаток забирает доставщик.
+  const codRemainder = hasPaymentParts || secondBankAmount > 0 ? 0 : roundMoney(Math.max(0, toMoney(draft.codRemainder ?? 0)));
+  if (codRemainder > payableTotal) throw new Response("Остаток при доставке не может быть больше суммы товара.", { status: 400 });
+  const codPaidNow = roundMoney(payableTotal - codRemainder);
+  const codIsCash = isCashPaymentName(paymentTypeName);
+  const prepaidTotal = hasPaymentParts ? paymentPartsTotal : codRemainder > 0 ? codPaidNow : roundMoney(cashPrepayment + transferPrepayment);
   if (prepaidTotal > payableTotal) throw new Response("Предоплата не может быть больше суммы товара.", { status: 400 });
   const installmentBase = roundMoney(payableTotal - prepaidTotal);
   if (!hasPaymentParts && secondBankAmount > installmentBase) throw new Response("Сумма через второй банк не может быть больше остатка.", { status: 400 });
-  const primaryBankAmount = hasPaymentParts ? roundMoney(paymentParts[0]?.amount || 0) : roundMoney(installmentBase - secondBankAmount);
+  const primaryBankAmount = hasPaymentParts ? roundMoney(paymentParts[0]?.amount || 0) : codRemainder > 0 ? (codIsCash ? 0 : codPaidNow) : roundMoney(installmentBase - secondBankAmount);
   const effectiveSecondBankAmount = hasPaymentParts ? roundMoney(paymentParts[1]?.amount || 0) : secondBankAmount;
   const effectiveSecondPaymentTypeName = hasPaymentParts ? paymentParts[1]?.name || "" : secondPaymentTypeName;
   const effectiveSecondPaymentTypeHref = hasPaymentParts ? paymentParts[1]?.href || "" : asString(draft.secondPaymentTypeHref);
@@ -2944,9 +2956,10 @@ function calculateDraft(draft: JsonRecord) {
     baseTotal,
     loyaltyRedemption,
     payableTotal,
-    cashPrepayment: hasPaymentParts ? roundMoney(paymentParts.filter((part) => isCashPrepaymentMethod(part.name)).reduce((sum, part) => sum + part.amount, 0)) : cashPrepayment,
+    cashPrepayment: hasPaymentParts ? roundMoney(paymentParts.filter((part) => isCashPrepaymentMethod(part.name)).reduce((sum, part) => sum + part.amount, 0)) : codRemainder > 0 ? (codIsCash ? codPaidNow : 0) : cashPrepayment,
     prepaymentMethodName: asString(draft.prepaymentMethodName, "Наличными"),
-    transferPrepayment: hasPaymentParts ? roundMoney(paymentParts.filter((part) => !isCashPrepaymentMethod(part.name)).reduce((sum, part) => sum + part.amount, 0)) : transferPrepayment,
+    transferPrepayment: hasPaymentParts ? roundMoney(paymentParts.filter((part) => !isCashPrepaymentMethod(part.name)).reduce((sum, part) => sum + part.amount, 0)) : codRemainder > 0 ? (codIsCash ? 0 : codPaidNow) : transferPrepayment,
+    codRemainder,
     prepaidTotal,
     installmentBase,
     commission,
@@ -3052,9 +3065,13 @@ function buildDocumentDescription(calculation: JsonRecord) {
   const isDebt = lowerPaymentName.includes("долг");
   const hasSecondBank = asNumber(calculation.secondBankAmount) > 0;
   const isMixed = paidAmount > 0 && unpaidAmount > 0;
-  const lines = (paymentParts.length || isMixed || hasSecondBank) && !isDebt ? [] : [`Тип оплаты: ${paymentName}.`];
+  const codRemainder = asNumber(calculation.codRemainder);
+  const lines = (paymentParts.length || isMixed || hasSecondBank || codRemainder > 0) && !isDebt ? [] : [`Тип оплаты: ${paymentName}.`];
 
-  if (isDebt) {
+  if (codRemainder > 0) {
+    lines.push(`${paymentName}: ${formatMoney(paidAmount)} сом.`);
+    lines.push(`Остаток при доставке: ${formatMoney(codRemainder)} сом.`);
+  } else if (isDebt) {
     lines.push(`${asString(calculation.prepaymentMethodName, "Наличными")}: ${formatMoney(paidAmount)} сом.`);
     lines.push(`Не оплачено: ${formatMoney(unpaidAmount)} сом.`);
     lines.push(`Долг: ${formatMoney(unpaidAmount)} сом.`);
@@ -3120,6 +3137,7 @@ async function getStoreHrefForRetailStore(token: string, retailStoreHref: string
 
 function isDebtSaleInput(input: JsonRecord) {
   return asString(input.paymentScenario).toLowerCase() === "debt"
+    || asNumber(input.codRemainder) > 0
     || asString(input.paymentTypeName).toLowerCase().includes("долг");
 }
 
@@ -3490,9 +3508,10 @@ async function createMoySkladDocument(calculation: JsonRecord, input: JsonRecord
 
   const attributes: JsonRecord[] = [];
   const attributeMap = [
-    ["PAYMENT_TYPE", asString(input.paymentTypeHref) ? meta(asString(input.paymentTypeHref), "customentity") : null],
-    ["SALES_CHANNEL", asString(input.salesChannelHref) ? meta(asString(input.salesChannelHref), "customentity") : null],
-    ["EMPLOYEE", asString(input.employeeHref) ? meta(asString(input.employeeHref), "customentity") : null],
+    // Ссылка должна вести на элемент справочника МойСклад; локальные значения вроде «admin» МойСклад не принимает.
+    ["PAYMENT_TYPE", isMoySkladHref(input.paymentTypeHref) ? meta(asString(input.paymentTypeHref), "customentity") : null],
+    ["SALES_CHANNEL", isMoySkladHref(input.salesChannelHref) ? meta(asString(input.salesChannelHref), "customentity") : null],
+    ["EMPLOYEE", isMoySkladHref(input.employeeHref) ? meta(asString(input.employeeHref), "customentity") : null],
     ["RECEIVABLE", Math.round(getReceivableAmount(calculation, documentType))],
     ["PAID", Math.round(getPaidAmount(calculation))],
     ["UNPAID", Math.round(getUnpaidAmount(calculation))],
@@ -3527,6 +3546,13 @@ async function createMoySkladDocument(calculation: JsonRecord, input: JsonRecord
   return document;
 }
 
+function moySkladDocumentError(documentType: string, details: unknown) {
+  const errors = Array.isArray(asRecord(details).errors) ? (asRecord(details).errors as unknown[]).map(asRecord) : [];
+  const text = errors.map((item) => asString(item.error)).filter(Boolean).join("; ");
+  console.error("[moysklad] Ошибка создания документа", documentType, JSON.stringify(details)?.slice(0, 2000));
+  return new Response(text ? `МойСклад вернул ошибку при создании документа: ${text}` : "МойСклад вернул ошибку при создании документа.", { status: 400 });
+}
+
 async function postMoySkladDocumentWithAttributeRetry(token: string, documentType: string, originalPayload: JsonRecord, firstError: unknown) {
   const payload = structuredClone(originalPayload) as JsonRecord;
   let lastError = firstError;
@@ -3534,14 +3560,14 @@ async function postMoySkladDocumentWithAttributeRetry(token: string, documentTyp
     const badAttributeId = getMissingAttributeId(lastError);
     const attributes = Array.isArray(payload.attributes) ? payload.attributes.map(asRecord) : [];
     if (!badAttributeId || !attributes.length) {
-      throw new Response("МойСклад вернул ошибку при создании документа.", { status: 400 });
+      throw moySkladDocumentError(documentType, lastError);
     }
 
     const nextAttributes = attributes.filter((attribute) =>
       getIdFromHref(asString(asRecord(attribute.meta).href)) !== badAttributeId
     );
     if (nextAttributes.length === attributes.length) {
-      throw new Response("МойСклад вернул ошибку при создании документа.", { status: 400 });
+      throw moySkladDocumentError(documentType, lastError);
     }
     if (nextAttributes.length) payload.attributes = nextAttributes;
     else delete payload.attributes;
@@ -6808,7 +6834,9 @@ async function handleCod(request: NextRequest, parts: string[], data: AppData) {
     }
   } catch (caught) {
     if (caught instanceof CodError) return error(caught.status, caught.message);
-    throw caught;
+    if (caught instanceof Response) throw caught;
+    console.error("[cod]", caught);
+    return error(500, caught instanceof Error ? `Ошибка учёта оплаты при доставке: ${caught.message}` : "Ошибка учёта оплаты при доставке.");
   }
   return error(405, "Метод не поддерживается");
 }

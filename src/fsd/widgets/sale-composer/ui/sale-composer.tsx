@@ -18,6 +18,8 @@ import { readLocalUiSettings } from "@/src/fsd/widgets/app-shell/model/ui-settin
 import { printSalesReceipt, type SalesReceiptData } from "@/src/fsd/features/print-sales-receipt";
 import type { CurrentSalesUser, PaymentTypeOption, RetailStore, SalesConfig, SelectOption } from "@/src/fsd/pages/sales/api/sales-api";
 import { createOrder, getCustomers, getProducts } from "@/src/fsd/pages/sales/api/sales-api";
+import { swapKeyboardLayout } from "@/src/fsd/shared/lib/keyboard-layout";
+import { apiClient } from "@/src/fsd/shared/api";
 import styles from "./sale-composer.module.css";
 
 type BranchKey = "ayu" | "besh";
@@ -145,6 +147,10 @@ type SalesDraft = {
   deliveryNotes: string;
   /** Остаток отдаст доставщику при доставке (учёт оплаты при доставке). */
   codByCourier: boolean;
+  /** Часть суммы клиент отдаст доставщику при доставке (продажа через «Кассу»). */
+  codOn: boolean;
+  /** Сумма, которую клиент отдаст доставщику при доставке. Пусто — вся сумма заказа. */
+  codRemainder: string;
   loyaltyRedemption: string;
   items: OrderItem[];
 };
@@ -186,6 +192,8 @@ const emptyDraft: SalesDraft = {
   deliveryAddress: "",
   deliveryNotes: "",
   codByCourier: true,
+  codOn: false,
+  codRemainder: "",
   loyaltyRedemption: "0",
   items: [],
 };
@@ -606,7 +614,17 @@ export function SaleComposer({
       productSearchControllerRef.current = controller;
       setProductResults([]);
       setIsProductSearching(true);
-      void getProducts(search, selectedStore?.storeHref ?? "", branchName, controller.signal)
+      // Ищем и по введённому тексту, и по тексту с исправленной раскладкой (ghbdtn → привет), результаты объединяем.
+      const swapped = swapKeyboardLayout(search);
+      const storeHref = selectedStore?.storeHref ?? "";
+      void Promise.all([
+        getProducts(search, storeHref, branchName, controller.signal),
+        swapped !== search ? getProducts(swapped, storeHref, branchName, controller.signal).catch(() => []) : Promise.resolve([]),
+      ])
+        .then(([direct, fromSwapped]) => {
+          const seen = new Set(direct.map((product) => product.href ?? product.id));
+          return [...direct, ...fromSwapped.filter((product) => !seen.has(product.href ?? product.id))];
+        })
         .then((products) => {
           if (generation === productSearchGenerationRef.current) setProductResults(products);
         })
@@ -729,10 +747,19 @@ export function SaleComposer({
   };
 
   const updatePaymentPart = <K extends keyof PaymentPart>(localId: string, field: K, value: PaymentPart[K]) => {
-    setDraft((current) => ({
-      ...current,
-      paymentParts: current.paymentParts.map((part) => (part.localId === localId ? { ...part, [field]: value } : part)),
-    }));
+    setDraft((current) => {
+      let parts = current.paymentParts.map((part) => (part.localId === localId ? { ...part, [field]: value } : part));
+      // При вводе суммы остаток автоматически подставляется в последний другой способ оплаты
+      if (field === "amount" && parts.length > 1) {
+        const payable = Math.max(0, baseTotal - (Number(String(current.loyaltyRedemption).replace(",", ".")) || 0));
+        const others = parts.filter((part) => part.localId !== localId);
+        const target = others[others.length - 1];
+        const rest = parts.reduce((sum, part) => (part.localId === target.localId ? sum : sum + (Number(String(part.amount).replace(",", ".")) || 0)), 0);
+        const remainder = Math.max(0, Math.round((payable - rest) * 100) / 100);
+        parts = parts.map((part) => (part.localId === target.localId ? { ...part, amount: remainder > 0 ? String(remainder) : "" } : part));
+      }
+      return { ...current, paymentParts: parts };
+    });
   };
 
   const addPaymentPart = () => {
@@ -873,10 +900,16 @@ export function SaleComposer({
   const customerReady = draft.customerMode === "new" || (draft.customerMode === "existing" && Boolean(draft.customerHref));
   const deliveryOn = draft.deliveryEnabled && customerReady;
   const deliveryDateTime =
-    deliveryOn && draft.deliveryDate && draft.deliveryTime ? new Date(`${draft.deliveryDate}T${draft.deliveryTime}:00`).toISOString() : "";
+    deliveryOn && draft.deliveryDate ? new Date(`${draft.deliveryDate}T${draft.deliveryTime || "12:00"}:00`).toISOString() : "";
+  const toNum = (value: unknown) => Number(String(value ?? "").replace(",", ".")) || 0;
+  const draftPayable = Math.max(0, draft.items.reduce((sum, item) => sum + (Number(item.productPrice) || 0) * item.quantity, 0) - toNum(draft.loyaltyRedemption));
+  // Продажа с остатком при доставке: клиент вводит остаток, всё остальное оплачивается сразу выбранным способом.
+  const codSaleMode = mode === "sales" && Boolean(draft.codOn) && deliveryOn;
+  const codRemainderValue = String(draft.codRemainder ?? "").trim() === "" ? draftPayable : Math.min(draftPayable, toNum(draft.codRemainder));
   const payload = {
     items: draft.items,
     cashPrepayment: draft.cashPrepayment,
+    codRemainder: codSaleMode ? String(codRemainderValue) : "",
     prepaymentMethodName: draft.prepaymentMethodName,
     transferPrepayment: draft.transferPrepayment,
     paymentScenario: draft.paymentScenario,
@@ -910,7 +943,7 @@ export function SaleComposer({
     delivery: {
       enabled: deliveryOn,
       // Остаток по продаже с доставкой забирает доставщик — система ведёт его как долг до сдачи в кассу.
-      codEnabled: deliveryOn && draft.paymentScenario === "debt" && draft.codByCourier,
+      codEnabled: deliveryOn && (codSaleMode ? codRemainderValue > 0 : draft.paymentScenario === "debt" && draft.codByCourier),
       scheduledAt: deliveryDateTime,
       address: draft.deliveryAddress.trim(),
       customerPhoneSecondary: draft.deliveryPhoneSecondary.trim(),
@@ -920,6 +953,49 @@ export function SaleComposer({
         : [],
     },
   };
+
+  // Итоги справа считает сервер по тем же правилам, что и при создании продажи (комиссия, остаток, платёж в месяц).
+  const calculationKey = JSON.stringify({
+    items: payload.items,
+    cashPrepayment: payload.cashPrepayment,
+    codRemainder: payload.codRemainder,
+    prepaymentMethodName: payload.prepaymentMethodName,
+    transferPrepayment: payload.transferPrepayment,
+    paymentScenario: payload.paymentScenario,
+    loyaltyRedemption: payload.loyaltyRedemption,
+    paymentTypeName: payload.paymentTypeName,
+    paymentTypeHref: payload.paymentTypeHref,
+    paymentTypeRate: payload.paymentTypeRate,
+    paymentTypeComment: payload.paymentTypeComment,
+    paymentParts: payload.paymentParts,
+    secondPaymentTypeName: payload.secondPaymentTypeName,
+    secondPaymentTypeHref: payload.secondPaymentTypeHref,
+    secondPaymentTypeRate: payload.secondPaymentTypeRate,
+    secondPaymentTypeComment: payload.secondPaymentTypeComment,
+    secondBankAmount: payload.secondBankAmount,
+    customerMode: payload.customerMode,
+  });
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const request = JSON.parse(calculationKey) as { items?: unknown[] };
+      if (!request.items?.length) {
+        setCalculation(null);
+        return;
+      }
+      apiClient<Record<string, unknown>>("/api/calculate", { method: "POST", body: request, signal: controller.signal })
+        .then((result) => {
+          if (!controller.signal.aborted) setCalculation(result);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setCalculation(null);
+        });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [calculationKey]);
 
   const validateBeforeSubmit = () => {
     if (!draft.items.length) throw new Error("Добавьте хотя бы один товар.");
@@ -955,7 +1031,7 @@ export function SaleComposer({
     if (mode === "sales" && draft.paymentScenario === "debt" && !deliveryOn) {
       throw new Error("Остаток без доставки оформляется в разделе «Продать в долг». Включите доставку или выберите другой способ оплаты.");
     }
-    if (deliveryOn && (!draft.deliveryDate || !draft.deliveryTime || !draft.deliveryAddress.trim())) throw new Error("Заполните дату, время и адрес доставки.");
+    if (deliveryOn && (!draft.deliveryDate || !draft.deliveryAddress.trim())) throw new Error("Заполните дату и адрес доставки.");
   };
 
   const openConfirmModal = () => {
@@ -1005,6 +1081,8 @@ export function SaleComposer({
 
   const baseTotal = draft.items.reduce((sum, item) => sum + (Number(item.productPrice) || 0) * item.quantity, 0);
   const finalTotal = Number(calculation?.finalTotal ?? baseTotal);
+  // «Оплачено сразу» и «Остаток» делятся только при предоплате с долгом или остатке при доставке; иначе вся сумма оплачивается сразу.
+  const splitsPayment = draft.paymentScenario === "debt" || codSaleMode;
 
   useEffect(() => {
     if (customerSearchMutation.error) {
@@ -1075,16 +1153,6 @@ export function SaleComposer({
                     >
                       <Gift size={16} />
                     </button>
-                    {deliveryOn ? (
-                      <button
-                        type="button"
-                        className={styles.chipToggle}
-                        aria-pressed={item.deliverySelected !== false}
-                        onClick={() => updateItem(item.localId, "deliverySelected", item.deliverySelected === false)}
-                      >
-                        Доставка
-                      </button>
-                    ) : null}
                     <button
                       type="button"
                       className={styles.removeItem}
@@ -1214,6 +1282,214 @@ export function SaleComposer({
       <section className={styles.panel}>
         <div className={styles.sectionHead}>
           <div className={styles.sectionIcon}>
+            <UserRound size={20} />
+          </div>
+          <div>
+            <h2>Клиент и доставка</h2>
+            <p>Клиентская карточка и параметры доставки по заказу.</p>
+          </div>
+        </div>
+        <div className={`${styles.segmented} ${styles.customerSegmented}`}>
+          {(mode === "debt" ? [
+            ["new", "Новый"],
+            ["existing", "Старый клиент"],
+          ] : [
+            ["retail", "Розница"],
+            ["new", "Новый"],
+            ["existing", "Старый клиент"],
+          ]).map(([value, label]) => (
+            <button key={value} type="button" className={draft.customerMode === value ? styles.segmentActive : ""} onClick={() => updateDraft("customerMode", value as CustomerMode)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {draft.customerMode === "existing" ? (
+          <>
+            <div className={styles.searchLine}>
+              <Search size={18} />
+              <input value={customerQuery} onChange={(event) => setCustomerQuery(event.target.value)} placeholder="Имя или телефон клиента" />
+              {customerSearchMutation.isPending ? <span>Ищу...</span> : null}
+            </div>
+            {customerQuery.trim().length >= 2 && customerResults.length ? (
+              <div className={styles.results}>
+                {customerResults.slice(0, 12).map((customer) => (
+                  <button
+                    key={customer.href ?? customer.id}
+                    type="button"
+                    onClick={() => {
+                      updateDraft("customerHref", customer.href ?? "");
+                      updateDraft("customerName", customer.name);
+                      updateDraft("customerType", customer.customerType ?? "individual");
+                      updateDraft("customerPhone", customer.phone ?? "");
+                      updateDraft("customerAddress", customer.actualAddress ?? "");
+                      setCustomerQuery("");
+                      setCustomerResults([]);
+                    }}
+                  >
+                    <strong>{customer.name}</strong>
+                    <span>{[customer.phone, customer.actualAddress].filter(Boolean).join(" · ") || "Без телефона"}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {draft.customerMode === "new" ? (
+          <div className={styles.formGrid}>
+            <label>
+              ФИО <span aria-hidden="true">*</span>
+              <input
+                value={draft.customerFullName}
+                onChange={(event) => updateDraft("customerFullName", event.target.value)}
+                autoComplete="name"
+                placeholder="Иванов Иван"
+                required
+              />
+            </label>
+            <label>
+              Телефон <span aria-hidden="true">*</span>
+              <input
+                type="tel"
+                inputMode="tel"
+                value={draft.customerPhone || KG_PHONE_PREFIX}
+                onChange={(event) => updateDraft("customerPhone", formatKgPhone(event.target.value))}
+                placeholder="+996 XXX XXX XXX"
+                required
+              />
+            </label>
+            <label>
+              Адрес клиента
+              <input value={draft.customerAddress} onChange={(event) => updateDraft("customerAddress", event.target.value)} />
+            </label>
+          </div>
+        ) : customerReady ? (
+          <div className={styles.formGrid}>
+            <label>
+              Клиент
+              <input value={draft.customerName} onChange={(event) => updateDraft("customerName", event.target.value)} />
+            </label>
+            <label>
+              Телефон
+              <input type="tel" inputMode="tel" value={draft.customerPhone || KG_PHONE_PREFIX} onChange={(event) => updateDraft("customerPhone", formatKgPhone(event.target.value))} />
+            </label>
+            <label>
+              Адрес клиента
+              <input value={draft.customerAddress} onChange={(event) => updateDraft("customerAddress", event.target.value)} />
+            </label>
+          </div>
+        ) : null}
+        {customerReady ? (
+        <label className={styles.deliveryToggle}>
+          <input
+            type="checkbox"
+            checked={draft.deliveryEnabled}
+            onChange={(event) => {
+              updateDraft("deliveryEnabled", event.target.checked);
+              if (!event.target.checked && mode === "sales" && draft.paymentScenario === "debt") setScenario("cash");
+              // При включении доставки подставляем адрес клиента, если адрес доставки еще пуст
+              if (event.target.checked && !draft.deliveryAddress.trim() && draft.customerAddress.trim()) {
+                updateDraft("deliveryAddress", draft.customerAddress);
+              }
+            }}
+          />
+          <span>
+            <Truck size={18} />
+            Доставка
+          </span>
+          <small>{draft.deliveryEnabled ? "Будет создана задача доставки" : "Без доставки"}</small>
+        </label>
+        ) : null}
+        {deliveryOn && mode === "sales" ? (
+          <label className={styles.deliveryToggle}>
+            <input
+              type="checkbox"
+              checked={Boolean(draft.codOn)}
+              onChange={(event) => {
+                updateDraft("codOn", event.target.checked);
+                updateDraft("codRemainder", "");
+                if (event.target.checked && draft.paymentScenario !== "cash" && draft.paymentScenario !== "bank") setScenario("cash");
+              }}
+            />
+            <span>
+              <Banknote size={18} />
+              Остаток при доставке
+            </span>
+            <small>
+              {draft.codOn
+                ? "Введите сумму, которую клиент отдаст доставщику. Остальное оплачивается сразу выбранным способом в блоке «Оплата»"
+                : "Клиент оплачивает всю сумму сразу"}
+            </small>
+          </label>
+        ) : null}
+        {codSaleMode ? (
+          <div className={styles.formGrid}>
+            <label>
+              Остаток при доставке, сом
+              <input
+                inputMode="decimal"
+                value={draft.codRemainder}
+                onChange={(event) => updateDraft("codRemainder", event.target.value)}
+                placeholder={String(draftPayable)}
+              />
+            </label>
+          </div>
+        ) : deliveryOn && draft.paymentScenario === "debt" ? (
+          <label>
+            Остаток к получению при доставке
+            <input readOnly value={money(Math.max(0, draftPayable - toNum(draft.cashPrepayment) - toNum(draft.transferPrepayment)))} />
+          </label>
+        ) : null}
+        {deliveryOn && mode === "debt" && draft.paymentScenario === "debt" ? (
+          <label className={styles.deliveryToggle}>
+            <input type="checkbox" checked={draft.codByCourier} onChange={(event) => updateDraft("codByCourier", event.target.checked)} />
+            <span>
+              <Banknote size={18} />
+              Остаток отдаст доставщику
+            </span>
+          </label>
+        ) : null}
+        {deliveryOn ? (
+          <div className={styles.formGrid}>
+            <label>
+              Дата
+              <input
+                type="date"
+                value={draft.deliveryDate}
+                onChange={(event) => updateDraft("deliveryDate", event.target.value)}
+                onClick={(event) => {
+                  // Календарь открывается по клику в любое место поля, а не только по значку
+                  try {
+                    event.currentTarget.showPicker();
+                  } catch {
+                    /* браузер не поддерживает showPicker */
+                  }
+                }}
+              />
+            </label>
+            <label>
+              Адрес доставки
+              <input value={draft.deliveryAddress} onChange={(event) => updateDraft("deliveryAddress", event.target.value)} />
+            </label>
+            <label>
+              Доп. телефон
+              <input
+                type="tel"
+                value={draft.deliveryPhoneSecondary}
+                onChange={(event) => updateDraft("deliveryPhoneSecondary", event.target.value.trim() === "" ? "" : formatKgPhone(event.target.value))}
+                placeholder="Второй номер для курьера"
+              />
+            </label>
+            <label>
+              Комментарий
+              <input value={draft.deliveryNotes} onChange={(event) => updateDraft("deliveryNotes", event.target.value)} />
+            </label>
+          </div>
+        ) : null}
+      </section>
+
+      <section className={styles.panel}>
+        <div className={styles.sectionHead}>
+          <div className={styles.sectionIcon}>
             <CreditCard size={20} />
           </div>
           <div>
@@ -1236,8 +1512,7 @@ export function SaleComposer({
             {[
               ["cash", "Наличные"],
               ["bank", "Банк"],
-              ["mixed", "Смешанная"],
-              ...(deliveryOn || draft.paymentScenario === "debt" ? [["debt", "Задаток + остаток при доставке"]] : []),
+              ...(codSaleMode ? [] : [["mixed", "Смешанная"]]),
             ].map(([value, label]) => (
               <button key={value} type="button" className={draft.paymentScenario === value ? styles.segmentActive : ""} onClick={() => setScenario(value as PaymentScenario)}>
                 {label}
@@ -1260,10 +1535,12 @@ export function SaleComposer({
           ) : null}
           {draft.paymentScenario === "debt" ? (
             <>
-              <label>
-                Предоплата
-                <input value={draft.cashPrepayment} onChange={(event) => updateDraft("cashPrepayment", event.target.value)} />
-              </label>
+              {codSaleMode ? null : (
+                <label>
+                  Предоплата
+                  <input value={draft.cashPrepayment} onChange={(event) => updateDraft("cashPrepayment", event.target.value)} />
+                </label>
+              )}
               <label>
                 Способ оплаты сразу
                 <select value={draft.prepaymentMethodName} onChange={(event) => updateDraft("prepaymentMethodName", event.target.value)}>
@@ -1355,168 +1632,6 @@ export function SaleComposer({
         ) : null}
       </section>
 
-      <section className={styles.panel}>
-        <div className={styles.sectionHead}>
-          <div className={styles.sectionIcon}>
-            <UserRound size={20} />
-          </div>
-          <div>
-            <h2>Клиент и доставка</h2>
-            <p>Клиентская карточка и параметры доставки по заказу.</p>
-          </div>
-        </div>
-        <div className={`${styles.segmented} ${styles.customerSegmented}`}>
-          {(mode === "debt" ? [
-            ["new", "Новый"],
-            ["existing", "Старый клиент"],
-          ] : [
-            ["retail", "Розница"],
-            ["new", "Новый"],
-            ["existing", "Старый клиент"],
-          ]).map(([value, label]) => (
-            <button key={value} type="button" className={draft.customerMode === value ? styles.segmentActive : ""} onClick={() => updateDraft("customerMode", value as CustomerMode)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        {draft.customerMode === "existing" ? (
-          <>
-            <div className={styles.searchLine}>
-              <Search size={18} />
-              <input value={customerQuery} onChange={(event) => setCustomerQuery(event.target.value)} placeholder="Имя или телефон клиента" />
-              {customerSearchMutation.isPending ? <span>Ищу...</span> : null}
-            </div>
-            {customerQuery.trim().length >= 2 && customerResults.length ? (
-              <div className={styles.results}>
-                {customerResults.slice(0, 12).map((customer) => (
-                  <button
-                    key={customer.href ?? customer.id}
-                    type="button"
-                    onClick={() => {
-                      updateDraft("customerHref", customer.href ?? "");
-                      updateDraft("customerName", customer.name);
-                      updateDraft("customerType", customer.customerType ?? "individual");
-                      updateDraft("customerPhone", customer.phone ?? "");
-                      updateDraft("customerAddress", customer.actualAddress ?? "");
-                    }}
-                  >
-                    <strong>{customer.name}</strong>
-                    <span>{[customer.phone, customer.actualAddress].filter(Boolean).join(" · ") || "Без телефона"}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </>
-        ) : null}
-        {draft.customerMode === "new" ? (
-          <div className={styles.formGrid}>
-            <label>
-              ФИО <span aria-hidden="true">*</span>
-              <input
-                value={draft.customerFullName}
-                onChange={(event) => updateDraft("customerFullName", event.target.value)}
-                autoComplete="name"
-                placeholder="Фамилия Имя Отчество или только имя"
-                required
-              />
-            </label>
-            <label>
-              Телефон <span aria-hidden="true">*</span>
-              <input
-                type="tel"
-                inputMode="tel"
-                value={draft.customerPhone || KG_PHONE_PREFIX}
-                onChange={(event) => updateDraft("customerPhone", formatKgPhone(event.target.value))}
-                placeholder="+996 XXX XXX XXX"
-                required
-              />
-            </label>
-            <label>
-              Адрес клиента
-              <input value={draft.customerAddress} onChange={(event) => updateDraft("customerAddress", event.target.value)} />
-            </label>
-          </div>
-        ) : customerReady ? (
-          <div className={styles.formGrid}>
-            <label>
-              Клиент
-              <input value={draft.customerName} onChange={(event) => updateDraft("customerName", event.target.value)} />
-            </label>
-            <label>
-              Телефон
-              <input type="tel" inputMode="tel" value={draft.customerPhone || KG_PHONE_PREFIX} onChange={(event) => updateDraft("customerPhone", formatKgPhone(event.target.value))} />
-            </label>
-            <label>
-              Адрес клиента
-              <input value={draft.customerAddress} onChange={(event) => updateDraft("customerAddress", event.target.value)} />
-            </label>
-          </div>
-        ) : null}
-        {customerReady ? (
-        <label className={styles.deliveryToggle}>
-          <input
-            type="checkbox"
-            checked={draft.deliveryEnabled}
-            onChange={(event) => {
-              updateDraft("deliveryEnabled", event.target.checked);
-              // При включении доставки подставляем адрес клиента, если адрес доставки еще пуст
-              if (event.target.checked && !draft.deliveryAddress.trim() && draft.customerAddress.trim()) {
-                updateDraft("deliveryAddress", draft.customerAddress);
-              }
-            }}
-          />
-          <span>
-            <Truck size={18} />
-            Доставка
-          </span>
-          <small>{draft.deliveryEnabled ? "Будет создана задача доставки" : "Без доставки"}</small>
-        </label>
-        ) : null}
-        {deliveryOn ? (
-          <div className={styles.formGrid}>
-            <label>
-              Дата
-              <input type="date" value={draft.deliveryDate} onChange={(event) => updateDraft("deliveryDate", event.target.value)} />
-            </label>
-            <label>
-              Время
-              <input type="time" value={draft.deliveryTime} onChange={(event) => updateDraft("deliveryTime", event.target.value)} />
-            </label>
-            <label>
-              Адрес доставки
-              <input value={draft.deliveryAddress} onChange={(event) => updateDraft("deliveryAddress", event.target.value)} />
-            </label>
-            <label>
-              Доп. телефон
-              <input
-                type="tel"
-                value={draft.deliveryPhoneSecondary}
-                onChange={(event) => updateDraft("deliveryPhoneSecondary", event.target.value.trim() === "" ? "" : formatKgPhone(event.target.value))}
-                placeholder="Второй номер для курьера"
-              />
-            </label>
-            <label>
-              Комментарий
-              <input value={draft.deliveryNotes} onChange={(event) => updateDraft("deliveryNotes", event.target.value)} />
-            </label>
-          </div>
-        ) : null}
-        {deliveryOn && draft.paymentScenario === "debt" ? (
-          <label className={styles.deliveryToggle}>
-            <input type="checkbox" checked={draft.codByCourier} onChange={(event) => updateDraft("codByCourier", event.target.checked)} />
-            <span>
-              <Banknote size={18} />
-              Остаток отдаст доставщику
-            </span>
-            <small>
-              {draft.codByCourier
-                ? `Доставщик заберёт ${money(Number(calculation?.installmentBase ?? 0))} при доставке и сдаст в кассу`
-                : "Остаток останется долгом клиента без контроля доставщика"}
-            </small>
-          </label>
-        ) : null}
-      </section>
-
       <aside className={styles.summary}>
         <div>
           <span>Сумма товара</span>
@@ -1524,11 +1639,11 @@ export function SaleComposer({
         </div>
         <div>
           <span>Оплачено сразу</span>
-          <strong>{money(Number(calculation?.prepaidTotal ?? 0))}</strong>
+          <strong>{money(Number(splitsPayment ? calculation?.prepaidTotal ?? 0 : calculation?.finalTotal ?? baseTotal))}</strong>
         </div>
         <div>
           <span>Остаток</span>
-          <strong>{money(Number(calculation?.installmentBase ?? 0))}</strong>
+          <strong>{money(splitsPayment ? Number(calculation?.installmentBase ?? 0) : 0)}</strong>
         </div>
         <div>
           <span>Комиссия</span>
@@ -1537,10 +1652,6 @@ export function SaleComposer({
         <div>
           <span>К оплате</span>
           <strong>{money(finalTotal)}</strong>
-        </div>
-        <div>
-          <span>Платеж в месяц</span>
-          <strong>{money(Number(calculation?.monthlyPayment ?? 0))}</strong>
         </div>
         <section className={styles.receiptBox}>
           <div className={styles.receiptHead}>

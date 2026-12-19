@@ -179,9 +179,32 @@ function supabaseConfig() {
   };
 }
 
-function isSupabaseEnabled() {
+function isSupabaseConfigured() {
   const config = supabaseConfig();
   return Boolean(config.url && config.key);
+}
+
+// Если миграция ещё не применена (таблиц нет), работаем через локальный файл,
+// чтобы раздел не падал с 500. Проверку повторяем раз в 30 секунд.
+let tablesCheckedAt = 0;
+let tablesMissing = false;
+async function isSupabaseEnabled() {
+  if (!isSupabaseConfigured()) return false;
+  if (tablesMissing && Date.now() - tablesCheckedAt < 30_000) return false;
+  if (!tablesMissing && tablesCheckedAt && Date.now() - tablesCheckedAt < 30_000) return true;
+  const config = supabaseConfig();
+  try {
+    const response = await fetch(`${config.url}${RECORDS_PATH}?select=id&limit=1`, {
+      headers: { apikey: config.key, Authorization: `Bearer ${config.key}` },
+      cache: "no-store",
+    });
+    tablesMissing = response.status === 404 || response.status === 400;
+    if (!tablesMissing && !response.ok) tablesMissing = false;
+  } catch {
+    tablesMissing = false;
+  }
+  tablesCheckedAt = Date.now();
+  return !tablesMissing;
 }
 
 async function supabase(apiPath: string, init: RequestInit = {}) {
@@ -235,7 +258,7 @@ async function writeFileStore(store: Store) {
 }
 
 export async function listCodRecords(): Promise<CodRecord[]> {
-  if (isSupabaseEnabled()) {
+  if (await isSupabaseEnabled()) {
     const rows = (await supabase(`${RECORDS_PATH}?select=id,data&order=created_at.desc&limit=5000`)) as JsonRecord[];
     return rows.map((row) => normalizeRecord({ ...asRecord(row.data), id: asString(row.id) }));
   }
@@ -243,7 +266,7 @@ export async function listCodRecords(): Promise<CodRecord[]> {
 }
 
 export async function getCodSettings(): Promise<CodSettings> {
-  if (isSupabaseEnabled()) {
+  if (await isSupabaseEnabled()) {
     const rows = (await supabase(`${SETTINGS_PATH}?select=data&key=eq.main`)) as JsonRecord[];
     return normalizeCodSettings(rows[0]?.data);
   }
@@ -253,7 +276,7 @@ export async function getCodSettings(): Promise<CodSettings> {
 export async function saveCodSettings(input: unknown, actor: CodActor): Promise<CodSettings> {
   if (!["admin", "owner"].includes(actor.role)) throw new CodError("Настройки может менять только владелец.", 403);
   const settings = normalizeCodSettings({ ...(await getCodSettings()), ...asRecord(input) });
-  if (isSupabaseEnabled()) {
+  if (await isSupabaseEnabled()) {
     await supabase(SETTINGS_PATH, {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
@@ -270,7 +293,7 @@ export async function saveCodSettings(input: unknown, actor: CodActor): Promise<
 }
 
 async function upsertRecord(record: CodRecord) {
-  if (isSupabaseEnabled()) {
+  if (await isSupabaseEnabled()) {
     await supabase(RECORDS_PATH, {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
