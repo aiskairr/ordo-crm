@@ -3101,11 +3101,14 @@ async function getActiveRetailShiftHref(token: string, retailStoreHref: string) 
   if (!response.ok) throw new Response("Не удалось загрузить смены из МойСклад.", { status: response.status });
   const retailStoreId = getIdFromHref(retailStoreHref);
   const rows: JsonRecord[] = Array.isArray(payload?.rows) ? payload.rows.map(asRecord) : [];
-  const shift = rows.find((row: JsonRecord) => {
+  // Текущая смена — самая свежая по этой точке. Если она закрыта (есть closeDate), активной смены нет,
+  // а старые незакрытые смены не считаем: иначе продажа попадёт в давно забытую смену.
+  const latest = rows.find((row: JsonRecord) => {
     const shiftStoreHref = asString(asRecord(asRecord(row.retailStore).meta).href || asRecord(asRecord(row.retailstore).meta).href);
-    return !row.closed && (shiftStoreHref === retailStoreHref || getIdFromHref(shiftStoreHref) === retailStoreId);
+    return shiftStoreHref === retailStoreHref || getIdFromHref(shiftStoreHref) === retailStoreId;
   });
-  return asString(asRecord(shift?.meta).href);
+  if (!latest || latest.closed === true || asString(latest.closeDate)) return "";
+  return asString(asRecord(latest.meta).href);
 }
 
 async function createRetailShift(token: string, retailStoreHref: string, organizationHref: string) {
@@ -6419,6 +6422,96 @@ function getMoySkladMonitorStats() {
   };
 }
 
+const SHIFT_ROLES = ["admin", "owner", "manager", "seller", "accountant"];
+
+function kopecksToSom(value: unknown) {
+  return roundMoney(asNumber(value) / 100);
+}
+
+function moySkladNowMoscow() {
+  // МойСклад хранит время в часовом поясе аккаунта (Москва).
+  const parts = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Moscow",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hour12: false,
+  }).format(new Date());
+  return `${parts}.000`;
+}
+
+/** Время смены в МойСклад приходит по Москве без указания пояса. */
+function moySkladMomentToIso(value: unknown) {
+  const raw = asString(value).trim();
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(raw) ? `${raw.replace(" ", "T")}+03:00` : normalizeApiMoment(raw);
+}
+
+function mapRetailShift(row: JsonRecord) {
+  return {
+    id: asString(row.id),
+    name: asString(row.name),
+    href: asString(asRecord(row.meta).href),
+    moment: moySkladMomentToIso(row.moment),
+    closeDate: asString(row.closeDate),
+    closed: Boolean(asString(row.closeDate)) || row.closed === true,
+    proceedsCash: kopecksToSom(row.proceedsCash),
+    proceedsNoCash: kopecksToSom(row.proceedsNoCash),
+    receivedCash: kopecksToSom(row.receivedCash),
+    receivedNoCash: kopecksToSom(row.receivedNoCash),
+  };
+}
+
+async function handleRetailShiftAction(request: NextRequest, parts: string[], data: AppData) {
+  const user = requireUser(request, data);
+  if (!SHIFT_ROLES.includes(user.role)) return error(403, "Открывать и закрывать смену могут продавец, менеджер, бухгалтер и владелец.");
+  const token = getMoySkladToken();
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json;charset=utf-8", "Content-Type": "application/json;charset=utf-8" };
+  const action = parts[1] || "";
+  const input = asRecord(await body(request));
+
+  if (action === "open") {
+    const retailStoreHref = asString(input.retailStoreHref);
+    if (!retailStoreHref.startsWith(`${MOYSKLAD_BASE_URL}/entity/retailstore/`)) return error(400, "Выберите точку продаж.");
+    const existingHref = await getActiveRetailShiftHref(token, retailStoreHref);
+    if (existingHref) return error(409, "Смена уже открыта.");
+    const created = await createRetailShift(token, retailStoreHref, getMoySkladEnvValue("ORGANIZATION_HREF"));
+    if (!created) return error(502, "МойСклад не открыл смену. Проверьте точку продаж и права токена.");
+    const response = await moyskladFetch(created, { headers });
+    return json({ shift: mapRetailShift(asRecord(await response.json().catch(() => null))) });
+  }
+
+  if (action === "close") {
+    const shiftHref = asString(input.shiftHref);
+    if (!shiftHref.startsWith(`${MOYSKLAD_BASE_URL}/entity/retailshift/`)) return error(400, "Не указана смена.");
+    const current = await moyskladFetch(shiftHref, { headers });
+    const currentRow = asRecord(await current.json().catch(() => null));
+    if (!current.ok) return error(current.status, "Не удалось загрузить смену из МойСклад.");
+    const before = mapRetailShift(currentRow);
+    if (before.closed) return error(409, "Смена уже закрыта.");
+    const receivedCash = roundMoney(asNumber(input.receivedCash));
+    const receivedNoCash = roundMoney(asNumber(input.receivedNoCash));
+    if (receivedCash < 0 || receivedNoCash < 0) return error(400, "Суммы не могут быть отрицательными.");
+    const diffCash = roundMoney(receivedCash - before.proceedsCash);
+    const diffNoCash = roundMoney(receivedNoCash - before.proceedsNoCash);
+    const note = asString(input.note).trim();
+    if ((diffCash !== 0 || diffNoCash !== 0) && !note) return error(400, "Суммы не сходятся с выручкой. Укажите комментарий.");
+    const response = await moyskladFetch(shiftHref, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        closeDate: moySkladNowMoscow(),
+        receivedCash: Math.round(receivedCash * 100),
+        receivedNoCash: Math.round(receivedNoCash * 100),
+      }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) throw moySkladDocumentError("retailshift", payload);
+    console.info("[shift] closed", before.name, user.name, JSON.stringify({ diffCash, diffNoCash, note }));
+    return json({ shift: mapRetailShift(asRecord(payload)), discrepancy: { cash: diffCash, noCash: diffNoCash, note }, closedBy: user.name });
+  }
+
+  return error(404, "Действие со сменой не найдено.");
+}
+
 async function getRetailShiftsForApi(url: URL) {
   const retailStoreHref = url.searchParams.get("retailStoreHref") || "";
   if (!retailStoreHref) return { retailShifts: [] };
@@ -6435,10 +6528,14 @@ async function getRetailShiftsForApi(url: URL) {
         id: asString(row.id),
         name: asString(row.name),
         href: asString(asRecord(row.meta).href),
-        moment: normalizeApiMoment(row.moment),
+        moment: moySkladMomentToIso(row.moment),
         closeDate: asString(row.closeDate),
         closeMoment: normalizeApiMoment(row.closeMoment),
-        closed: row.closed === true,
+        closed: row.closed === true || Boolean(asString(row.closeDate)),
+        proceedsCash: kopecksToSom(row.proceedsCash),
+        proceedsNoCash: kopecksToSom(row.proceedsNoCash),
+        receivedCash: kopecksToSom(row.receivedCash),
+        receivedNoCash: kopecksToSom(row.receivedNoCash),
         tokenConfigured: Boolean(token),
       };
     }),
@@ -8668,6 +8765,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       return json({ retailStores: availableStores.filter((store) => canUserUseRetailStore(user, store)) });
     }
     if (root === "retail-shifts" && request.method === "GET") return json(await getRetailShiftsForApi(url));
+    if (root === "retail-shifts" && request.method === "POST") return handleRetailShiftAction(request, parts, data);
     if (root === "retail-fiscal-status" && request.method === "GET") return getRetailFiscalStatusLite(url);
     if (root === "retail-fiscalize" && request.method === "POST") {
       const payload = await body(request);

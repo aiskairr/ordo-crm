@@ -1,0 +1,51 @@
+.page {
+  display: grid;
+  gap: 18px;
+}
+
+.header p,
+.header h1,
+.header span {
+  margin: 0;
+}
+
+.header p {
+  color: var(--primary);
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.header h1 {
+  margin-top: 6px;
+  font-size: clamp(30px, 5vw, 52px);
+  letter-spacing: 0;
+}
+
+.header span {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 17px;
+}
+
+.store {
+  display: grid;
+  gap: 6px;
+  max-width: 360px;
+  font-weight: 800;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.store select {
+  font: inherit;
+  font-weight: 700;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #fff;
+}
+
+.empty {
+  color: var(--muted);
+}

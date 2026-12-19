@@ -567,7 +567,13 @@ export function SaleComposer({
   // check in the browser caused valid stores to disappear when another screen
   // had cached a reduced session user without branch fields.
   const availableRetailStores = retailStores;
-  const selectedStore = availableRetailStores.find((store) => store.id === draft.retailStoreHref || store.href === draft.retailStoreHref) ?? availableRetailStores[0];
+  // Точка по умолчанию — основной филиал сотрудника (первый в его списке); если филиалов несколько, точку можно выбрать вручную.
+  const primaryBranch = Array.isArray(currentUser?.branches) ? String(currentUser.branches[0] ?? "") : "";
+  const preferredStore = primaryBranch ? availableRetailStores.find((store) => branchIdsFromStore(store).has(primaryBranch)) : undefined;
+  const selectedStore =
+    availableRetailStores.find((store) => store.id === draft.retailStoreHref || store.href === draft.retailStoreHref) ??
+    preferredStore ??
+    availableRetailStores[0];
   const branchKey = branchKeyFromStoreName(selectedStore?.name || branches[draft.branchKey]);
   const branchName = selectedStore?.name || branches[branchKey];
   const branchIds = branchIdsFromStore(selectedStore);
@@ -1111,6 +1117,23 @@ export function SaleComposer({
           title="Нет доступной точки продаж"
           description="Для текущего сотрудника не найдена точка его филиала. Проверьте филиалы в разделе «Сотрудники и доступ»."
         />
+      ) : null}
+
+      {availableRetailStores.length > 1 ? (
+        <section className={styles.panel}>
+          <div className={styles.formGrid}>
+            <label>
+              Точка продаж
+              <select value={selectedStore?.href || selectedStore?.id || ""} onChange={(event) => updateDraft("retailStoreHref", event.target.value)}>
+                {availableRetailStores.map((store) => (
+                  <option key={store.id} value={store.href || store.id}>
+                    {store.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </section>
       ) : null}
 
       {salesChannels.length ? (

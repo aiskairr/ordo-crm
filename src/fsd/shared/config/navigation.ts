@@ -11,6 +11,7 @@ export type NavItem = {
 
 const ALL_NAV_ITEMS: NavItem[] = [
   { title: "Касса", href: "/sales", permission: "sales", isReact: true, group: "sales" },
+  { title: "Смена", href: "/shift", permission: "sales", isReact: true, group: "sales" },
   { title: "Продать в долг", href: "/debt-sale", permission: "debtSale", isReact: true, group: "sales" },
   { title: "Доставки", href: "/deliveries", permission: "deliveries", isReact: true, group: "sales" },
   { title: "Посещаемость", href: "/attendance", permission: "attendance", isReact: true, group: "admin", feature: "attendance" },
