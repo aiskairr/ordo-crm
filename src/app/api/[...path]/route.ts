@@ -3507,8 +3507,9 @@ async function moveMissingStockToSaleStore(token: string, calculation: JsonRecor
   const list = [...needs.values()];
   for (const type of ["product", "variant"] as const) {
     const group = list.filter((need) => need.type === type);
-    for (let index = 0; index < group.length; index += 20) {
-      const chunk = group.slice(index, index + 20);
+    // МойСклад разрешает фильтр по product только один раз — запрос на каждый товар отдельно
+    for (let index = 0; index < group.length; index += 1) {
+      const chunk = group.slice(index, index + 1);
       const url = new URL(`${MOYSKLAD_BASE_URL}/report/stock/bystore`);
       url.searchParams.set("limit", "100");
       url.searchParams.set("filter", chunk.map((need) => `${type}=${need.href}`).join(";"));
