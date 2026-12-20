@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { BarChart3, ChevronLeft, ChevronRight, ExternalLink, PencilLine, Printer, Receipt, RotateCcw, ScrollText } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, ExternalLink, MoreHorizontal, PencilLine, Printer, Receipt, RotateCcw, ScrollText } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -140,6 +140,14 @@ function getLoyaltyRedemption(comment: string) {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+function dedupeNameWords(name: string | undefined) {
+  return String(name ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((word, index, words) => words.findIndex((other) => other.toLowerCase() === word.toLowerCase()) === index)
+    .join(" ");
+}
+
 function receiptDataFromReport(row: ReportRow): SalesReceiptData {
   const products = displayProducts(row);
   const isReturn = row.type === "retailsalesreturn" || row.type === "salesreturn";
@@ -156,7 +164,7 @@ function receiptDataFromReport(row: ReportRow): SalesReceiptData {
     dateTime: row.moment,
     storeName: row.storeName,
     employeeName: row.employeeName,
-    customerName: row.customerName,
+    customerName: dedupeNameWords(row.customerName),
     items: products.map((product) => ({
       name: product.name,
       price: product.price,
@@ -264,6 +272,7 @@ export function ReportsPage() {
   }, [clientSearch]);
   const [productSearch, setProductSearch] = useState("");
   const [retailStoreHref, setRetailStoreHref] = useState("");
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [printMode, setPrintMode] = useState<PrintMode>(null);
   const [printRow, setPrintRow] = useState<ReportRow | null>(null);
   const [createdReturn, setCreatedReturn] = useState<ReturnResponse | null>(null);
@@ -635,7 +644,7 @@ export function ReportsPage() {
                   <div className={styles.docPeople}>
                     <div>
                       <span>Клиент</span>
-                      <strong>{row.customerName || "-"}</strong>
+                      <strong>{dedupeNameWords(row.customerName) || "-"}</strong>
                     </div>
                   </div>
                 </header>
@@ -700,15 +709,32 @@ export function ReportsPage() {
 
                 <footer>
                   <div className={styles.documentActions}>
-                    <button type="button" className={styles.secondaryIcon} title={row.type === "retailsalesreturn" || row.type === "salesreturn" ? "Возвратный чек" : "Товарный чек"} aria-label={row.type === "retailsalesreturn" || row.type === "salesreturn" ? "Возвратный чек" : "Товарный чек"} onClick={() => handlePrintReceipt(row)}>
-                      <Receipt size={18} />
+                    <button type="button" className={styles.secondaryIcon} title="Действия" aria-label="Действия" aria-expanded={openMenuId === row.id} onClick={() => setOpenMenuId(openMenuId === row.id ? null : row.id)}>
+                      <MoreHorizontal size={18} />
                     </button>
-                    {(row.type === "retaildemand" || row.type === "demand") ? (
-                      <button type="button" className={styles.secondaryIcon} title="Накладная" aria-label="Накладная" onClick={() => handlePrintWaybill(row)}>
-                        <ScrollText size={18} />
-                      </button>
+                    {openMenuId === row.id ? (
+                      <>
+                        <div className={styles.menuBackdrop} onClick={() => setOpenMenuId(null)} />
+                        <div className={styles.actionMenu} role="menu">
+                          <button type="button" role="menuitem" onClick={() => { setOpenMenuId(null); handlePrintReceipt(row); }}>
+                            <Receipt size={18} />
+                            {row.type === "retailsalesreturn" || row.type === "salesreturn" ? "Возвратный чек" : "Товарный чек"}
+                          </button>
+                          {(row.type === "retaildemand" || row.type === "demand") ? (
+                            <button type="button" role="menuitem" onClick={() => { setOpenMenuId(null); handlePrintWaybill(row); }}>
+                              <ScrollText size={18} />
+                              Накладная
+                            </button>
+                          ) : null}
+                          {row.webUrl ? (
+                            <a role="menuitem" href={row.webUrl} target="_blank" rel="noreferrer" onClick={() => setOpenMenuId(null)}>
+                              <ExternalLink size={18} />
+                              Перейти к документу
+                            </a>
+                          ) : null}
+                        </div>
+                      </>
                     ) : null}
-                    {row.webUrl ? <a className={styles.secondaryIcon} href={row.webUrl} target="_blank" rel="noreferrer" title="Перейти к документу" aria-label="Перейти к документу"><ExternalLink size={18} /></a> : null}
                   </div>
                 </footer>
               </article>

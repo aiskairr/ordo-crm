@@ -118,7 +118,7 @@ export function buildSalesReceiptHtml(data: SalesReceiptData) {
       .center { text-align: center; }
       .thanks { margin-top: 2mm; font-size: 13px; font-weight: 900; text-align: center; }
       .cut-space { height: 12mm; }
-      .print-toolbar { width: 72mm; margin: 0 0 4mm; text-align: center; }
+      .print-toolbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; justify-content: center; width: 72mm; margin: 0 0 4mm; padding: 6px 0; background: #fff; }
       .print-button { border: 1px solid #000; border-radius: 4px; padding: 8px 14px; background: #fff; color: #000; font: 700 13px Arial, sans-serif; cursor: pointer; }
       @media print {
         html, body, .receipt { width: 72mm; max-width: 72mm; }
@@ -131,7 +131,10 @@ export function buildSalesReceiptHtml(data: SalesReceiptData) {
     </style>
   </head>
   <body>
-    <div class="print-toolbar"><button class="print-button" type="button" onclick="window.print()">Распечатать</button></div>
+    <div class="print-toolbar">
+      <button class="print-button" type="button" onclick="window.print()">Распечатать</button>
+      <button class="print-button" type="button" onclick="closeReceipt()">← Назад</button>
+    </div>
     <main class="receipt">
       <h1 class="title">${isReturn ? "ВОЗВРАТНЫЙ ЧЕК" : "ТОВАРНЫЙ ЧЕК"}</h1>
       <div class="organization">${escapeHtml(receiptOrganization)}</div>
@@ -159,7 +162,17 @@ export function buildSalesReceiptHtml(data: SalesReceiptData) {
       <div class="cut-space" aria-hidden="true"></div>
     </main>
     <script>
+      function closeReceipt() {
+        window.close();
+        // Если окно не закрылось (мобильный браузер, вкладка) — возвращаемся назад
+        setTimeout(function () {
+          if (window.history.length > 1) window.history.back();
+        }, 150);
+      }
+      var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
       window.addEventListener("load", function () {
+        // На телефоне не открываем диалог печати сразу: сначала пользователь видит чек и кнопки
+        if (isMobile) return;
         window.requestAnimationFrame(function () { window.print(); });
       });
     </script>

@@ -1134,6 +1134,15 @@ export function SaleComposer({
             </label>
           </div>
         </section>
+      ) : availableRetailStores.length === 1 ? (
+        <section className={styles.panel}>
+          <div className={styles.formGrid}>
+            <label>
+              Точка продаж
+              <input readOnly value={availableRetailStores[0].name} />
+            </label>
+          </div>
+        </section>
       ) : null}
 
       {salesChannels.length ? (

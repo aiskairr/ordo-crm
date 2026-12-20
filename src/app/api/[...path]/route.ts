@@ -2042,8 +2042,12 @@ function canonicalSalesBranch(value: unknown): SalesBranchKey | null {
 }
 
 function getUserSalesBranches(user: Pick<CrmUser, "branches">) {
+  const branches = normalizeCrmBranches(user.branches);
+  // В «Сотрудниках и доступе» отмечаются только «ayu» (Аю-Гранд) и «besh» (Беш-Сары). Если они есть, доступ определяют они:
+  // старые ключи (ayu-grand, besh-sary, green), которых в форме не видно, не должны открывать лишнюю точку.
+  const visible = branches.filter((branch) => branch === "ayu" || branch === "besh");
   return new Set(
-    normalizeCrmBranches(user.branches)
+    (visible.length ? visible : branches)
       .map(canonicalSalesBranch)
       .filter((branch): branch is SalesBranchKey => Boolean(branch)),
   );
@@ -3221,7 +3225,12 @@ async function getOrCreateCounterparty(token: string, input: JsonRecord) {
   const customerLastName = asString(input.customerLastName).trim() || (isLegalCustomer ? "" : legacyNameParts.slice(1).join(" "));
   const customerName = isLegalCustomer
     ? legacyCustomerName
-    : [customerLastName, customerFirstName].filter(Boolean).join(" ");
+    : [customerLastName, customerFirstName]
+        .filter(Boolean)
+        .join(" ")
+        .split(/\s+/)
+        .filter((word, index, words) => words.findIndex((other) => other.toLowerCase() === word.toLowerCase()) === index)
+        .join(" ");
   if (!customerName) throw new Response("Укажите имя клиента.", { status: 400 });
   // Для физлица достаточно ФИО или одного имени: фамилия отдельным полем не нужна
   if (!isLegalCustomer && !customerFirstName) {
@@ -3463,6 +3472,106 @@ async function createIncomingPayment(token: string, input: JsonRecord) {
   };
 }
 
+type MoveNeed = { href: string; type: "product" | "variant"; name: string; quantity: number };
+
+function getAutoMoveExcludedStores() {
+  return String(process.env.MOYSKLAD_MOVE_EXCLUDE_STORES ?? "брак")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Если на складе продажи товара не хватает, а на других складах он есть, сначала делаем перемещение
+ * (по одному документу «Перемещение» на каждый склад-источник), и только потом продажу.
+ * Если на всех складах вместе товара меньше, чем нужно, перемещаем сколько есть, остальное остаётся как раньше.
+ */
+async function moveMissingStockToSaleStore(token: string, calculation: JsonRecord, input: JsonRecord, targetStoreHref: string, organizationHref: string) {
+  if (!targetStoreHref || !organizationHref || String(process.env.MOYSKLAD_AUTO_MOVE ?? "1") === "0") return [];
+  const targetKey = stripHrefQuery(targetStoreHref);
+  const needs = new Map<string, MoveNeed>();
+  for (const item of Array.isArray(calculation.items) ? calculation.items.map(asRecord) : []) {
+    const type = asString(item.assortmentType, "product");
+    const href = stripHrefQuery(asString(item.assortmentHref));
+    if ((type !== "product" && type !== "variant") || !href) continue;
+    const quantity = asNumber(item.quantity, 1);
+    const key = `${type}|${href}`;
+    const current = needs.get(key);
+    if (current) current.quantity += quantity;
+    else needs.set(key, { href, type, name: asString(item.productName ?? item.name, "Товар"), quantity });
+  }
+  if (!needs.size) return [];
+
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json;charset=utf-8", "Content-Type": "application/json;charset=utf-8" };
+  const stockByAssortment = new Map<string, Array<{ storeHref: string; storeName: string; stock: number }>>();
+  const list = [...needs.values()];
+  for (const type of ["product", "variant"] as const) {
+    const group = list.filter((need) => need.type === type);
+    for (let index = 0; index < group.length; index += 20) {
+      const chunk = group.slice(index, index + 20);
+      const url = new URL(`${MOYSKLAD_BASE_URL}/report/stock/bystore`);
+      url.searchParams.set("limit", "100");
+      url.searchParams.set("filter", chunk.map((need) => `${type}=${need.href}`).join(";"));
+      const response = await moyskladFetch(url.toString(), { headers });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) throw moySkladDocumentError("stock", payload);
+      for (const row of Array.isArray(payload?.rows) ? payload.rows.map(asRecord) : []) {
+        const rowHref = stripHrefQuery(asString(asRecord(row.meta).href));
+        stockByAssortment.set(`${type}|${rowHref}`, (Array.isArray(row.stockByStore) ? row.stockByStore.map(asRecord) : []).map((entry: JsonRecord) => ({
+          storeHref: stripHrefQuery(asString(asRecord(entry.meta).href)),
+          storeName: asString(entry.name),
+          stock: asNumber(entry.stock),
+        })));
+      }
+    }
+  }
+
+  const excluded = getAutoMoveExcludedStores();
+  const bySource = new Map<string, { storeName: string; positions: Array<{ need: MoveNeed; quantity: number }> }>();
+  for (const [key, need] of needs) {
+    const stocks = stockByAssortment.get(key) ?? [];
+    const here = stocks.find((entry) => entry.storeHref === targetKey)?.stock ?? 0;
+    let shortfall = roundMoney(need.quantity - Math.max(0, here));
+    if (shortfall <= 0) continue;
+    const donors = stocks
+      .filter((entry) => entry.storeHref !== targetKey && entry.stock > 0 && !excluded.some((word) => entry.storeName.toLowerCase().includes(word)))
+      .sort((left, right) => right.stock - left.stock);
+    for (const donor of donors) {
+      if (shortfall <= 0) break;
+      const quantity = Math.min(donor.stock, shortfall);
+      const source = bySource.get(donor.storeHref) ?? { storeName: donor.storeName, positions: [] };
+      source.positions.push({ need, quantity });
+      bySource.set(donor.storeHref, source);
+      shortfall = roundMoney(shortfall - quantity);
+    }
+  }
+  if (!bySource.size) return [];
+
+  const created: JsonRecord[] = [];
+  for (const [sourceStoreHref, source] of bySource) {
+    const response = await moyskladFetch(`${MOYSKLAD_BASE_URL}/entity/move`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        organization: meta(organizationHref, "organization"),
+        sourceStore: meta(sourceStoreHref, "store"),
+        targetStore: meta(targetStoreHref, "store"),
+        description: `Перемещение перед продажей (создано CRM). Клиент: ${asString(input.customerName, "розница")}.`,
+        positions: source.positions.map(({ need, quantity }) => ({ quantity, assortment: meta(need.href, need.type) })),
+      }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const reason = moySkladDocumentError("move", payload);
+      throw new Response(`Не удалось переместить товар со склада «${source.storeName}»: ${await reason.text()}`, { status: 409 });
+    }
+    created.push({ id: asString(asRecord(payload).id), name: asString(asRecord(payload).name), from: source.storeName });
+  }
+  productStockCache.clear();
+  console.info("[move] перед продажей созданы перемещения", JSON.stringify(created));
+  return created;
+}
+
 async function createMoySkladDocument(calculation: JsonRecord, input: JsonRecord) {
   const token = getMoySkladToken();
   const documentType = asString(input.documentType || calculation.documentType || resolveDocumentType(calculation));
@@ -3487,6 +3596,9 @@ async function createMoySkladDocument(calculation: JsonRecord, input: JsonRecord
     }
   }
   if (documentType === "customerorder") throw new Response("Создание заказа покупателя на странице продаж сейчас не используется.", { status: 400 });
+  // Сначала перемещаем недостающий товар на склад точки продаж, потом продаём.
+  const saleStoreHref = storeHref || (documentType === "retaildemand" ? await getStoreHrefForRetailStore(token, retailStoreHref).catch(() => "") : "");
+  const stockMoves = await moveMissingStockToSaleStore(token, calculation, input, saleStoreHref, organizationHref);
   const positions = buildPositions(calculation);
   const documentTotal = fromMoySkladPrice(getPositionsTotal(positions));
 
@@ -3536,7 +3648,7 @@ async function createMoySkladDocument(calculation: JsonRecord, input: JsonRecord
   if (!response.ok) {
     created = await postMoySkladDocumentWithAttributeRetry(token, documentType, payload, created);
   }
-  const document = { id: asString(created?.id), name: asString(created?.name), type: documentType, moment: asString(created?.moment), sum: asNumber(created?.sum), meta: asRecord(created?.meta), webUrl: `https://online.moysklad.ru/app/#${documentType}/edit?id=${encodeURIComponent(asString(created?.id))}` } as JsonRecord;
+  const document = { id: asString(created?.id), name: asString(created?.name), type: documentType, stockMoves, moment: asString(created?.moment), sum: asNumber(created?.sum), meta: asRecord(created?.meta), webUrl: `https://online.moysklad.ru/app/#${documentType}/edit?id=${encodeURIComponent(asString(created?.id))}` } as JsonRecord;
   if (documentType === "demand" && getPaidAmount(calculation) > 0) {
     document.payment = await createIncomingPayment(token, {
       organizationHref,
