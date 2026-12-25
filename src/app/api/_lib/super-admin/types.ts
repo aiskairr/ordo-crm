@@ -1,7 +1,7 @@
 export type SuperAdminHealthStatus = "healthy" | "warning" | "error" | "not_configured";
 
 export type SuperAdminIntegrationStatus = {
-  key: "supabase" | "moysklad" | "telegram" | "whatsapp";
+  key: "supabase" | "moysklad" | "telegram";
   title: string;
   status: SuperAdminHealthStatus;
   configured: boolean;

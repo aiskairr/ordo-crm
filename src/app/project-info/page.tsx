@@ -8,7 +8,6 @@ import {
   Clock3,
   FileCheck2,
   FileSpreadsheet,
-  MessageCircle,
   PackageSearch,
   Play,
   ReceiptText,
@@ -91,7 +90,6 @@ const modules = [
 ];
 
 const extras = [
-  { icon: MessageCircle, title: "WhatsApp", text: "База клиентов и массовая рассылка." },
   { icon: Calculator, title: "Расчет цен", text: "Шаблоны групп и массовое обновление." },
   { icon: FileSpreadsheet, title: "Счета юрлицам", text: "Быстрое формирование документов." },
   { icon: PackageSearch, title: "Таможня", text: "Себестоимость партии по весу и объему." },
@@ -103,7 +101,7 @@ const demoFlow = [
   "Обычная продажа за 40 секунд.",
   "Продажа в долг и автоматический контроль остатка.",
   "Отчетность с прибылью, клиентами и товарами.",
-  "Доп. модули: доставки, WhatsApp, цены, сотрудники.",
+  "Доп. модули: доставки, цены, сотрудники.",
 ];
 
 const spotlight = [

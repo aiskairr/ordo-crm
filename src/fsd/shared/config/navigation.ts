@@ -22,7 +22,6 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { title: "Зарплаты", href: "/payroll", permission: "payroll", isReact: true, group: "finance", feature: "payroll" },
   { title: "Счета юрлицам", href: "/commercial-documents", permission: "commercialDocuments", isReact: true, group: "docs", feature: "commercialDocuments" },
   { title: "Акт сверки", href: "/reconciliation", permission: "reconciliation", isReact: true, group: "docs", feature: "reconciliation" },
-  { title: "WhatsApp рассылка", href: "/whatsapp-broadcast", permission: "whatsappBroadcast", isReact: true, group: "tools", feature: "whatsappBroadcast" },
   { title: "PDF-каталог", href: "/product-catalog", isReact: true, group: "tools", feature: "productCatalog" },
   { title: "Расчет цен", href: "/price-formula", permission: "priceFormula", isReact: true, group: "tools" },
   { title: "Калькулятор таможни", href: "/customs-calculator", permission: "customsCalculator", isReact: true, group: "tools" },

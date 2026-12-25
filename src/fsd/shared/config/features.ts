@@ -3,7 +3,6 @@
 // фоновые запросы посещаемости не выполняются.
 export const FEATURES = {
   attendance: false, // Посещаемость (открытие смены, Wi-Fi-проверка, табель)
-  whatsappBroadcast: false, // WhatsApp рассылка (WAHA)
   productCatalog: false, // PDF-каталог
   payroll: false, // Зарплаты
   expenses: false, // Расходы

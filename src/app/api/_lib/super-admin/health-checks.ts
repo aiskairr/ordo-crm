@@ -44,7 +44,6 @@ export async function getSuperAdminIntegrationChecks(supabaseReady: boolean) {
   const moySkladToken = String(process.env.MOYSKLAD_TOKEN || "").trim();
   const telegramToken = String(process.env.TELEGRAM_BOT_TOKEN || "").trim();
   const telegramChatId = String(process.env.TELEGRAM_RECEIPT_CHAT_ID || "").trim();
-  const whatsappEnabled = String(process.env.WHATSAPP_AI_AUTOREPLY_ENABLED || "").toLowerCase() === "true";
 
   return Promise.all([
     timedCheck({
@@ -81,12 +80,5 @@ export async function getSuperAdminIntegrationChecks(supabaseReady: boolean) {
       const ok = response.ok && payload?.ok === true;
       return { ok, message: ok ? "Бот Telegram доступен, чат настроен" : "Telegram не подтвердил токен бота" };
     } : undefined),
-    timedCheck({
-      key: "whatsapp",
-      title: "WhatsApp",
-      configured: whatsappEnabled,
-      status: whatsappEnabled ? "warning" : "not_configured",
-      message: whatsappEnabled ? "Автоответ включён; состояние сессии проверяется в CRM" : "Автоответ WhatsApp выключен",
-    }),
   ]);
 }

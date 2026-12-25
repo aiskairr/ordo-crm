@@ -237,7 +237,6 @@ type LocalOrder = {
 
 const CUSTOMS_HISTORY_TABLE = "customs_calculator_history";
 const COMMERCIAL_PROPOSALS_TABLE = "commercial_proposals";
-const LEGACY_BACKEND_URL = String(process.env.LEGACY_BACKEND_URL || "").trim().replace(/\/$/, "");
 const commercialProposalMemoryStore = new Map<string, JsonRecord>();
 
 type PaymentOption = {
@@ -524,83 +523,6 @@ function json(payload: unknown, status = 200, cookie?: { name: string; value: st
     });
   }
   return response;
-}
-
-function shouldUseLegacyBackend(request: NextRequest, parts: string[]) {
-  if (!LEGACY_BACKEND_URL) return false;
-  if (request.headers.get("x-ordo-legacy-proxy") === "1") return false;
-
-  const root = parts[0] || "";
-  const localRoots = new Set([
-    "status",
-    "crm",
-    "audit",
-    "config",
-    "employees",
-    "retail-stores",
-    "stores",
-    "retail-shifts",
-    "retail-fiscal-status",
-    "retail-fiscalize",
-    "payment-types",
-    "sales-channels",
-    "products",
-    "customers",
-    "calculate",
-    "orders",
-    "reports",
-    "report",
-    "expenses",
-    "deliveries",
-    "cod",
-    "attendance",
-    "loyalty",
-    "reconciliation",
-    "public-reconciliation",
-    "payroll",
-    "whatsapp",
-    "super-admin",
-    "customs-calculator",
-    "accounting",
-    "commercial-documents",
-    "product-catalog",
-  ]);
-
-  return !localRoots.has(root);
-}
-
-async function proxyLegacyBackend(request: NextRequest, parts: string[]) {
-  const incomingUrl = new URL(request.url);
-  const targetUrl = new URL(`${LEGACY_BACKEND_URL}/api/${parts.join("/")}${incomingUrl.search}`);
-  const headers = new Headers(request.headers);
-  headers.set("x-ordo-legacy-proxy", "1");
-  headers.set("host", targetUrl.host);
-
-  const init: RequestInit = {
-    method: request.method,
-    headers,
-    redirect: "manual",
-    body: request.method === "GET" || request.method === "HEAD" ? undefined : Buffer.from(await request.arrayBuffer()),
-  };
-
-  const response = await fetch(targetUrl, init);
-  const responseHeaders = new Headers(response.headers);
-
-  const setCookies = typeof response.headers.getSetCookie === "function"
-    ? response.headers.getSetCookie()
-    : [];
-  if (setCookies.length) {
-    responseHeaders.delete("set-cookie");
-    for (const cookie of setCookies) {
-      responseHeaders.append("set-cookie", cookie);
-    }
-  }
-
-  return new NextResponse(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: responseHeaders,
-  });
 }
 
 function error(status: number, message: string, details?: unknown) {
@@ -7061,24 +6983,6 @@ async function assertCodReceivedBeforeClose(deliveryId: string, nextStatus: unkn
   return error(409, `Нельзя закрыть доставку: сначала отметьте, сколько получено от клиента (остаток ${record.expectedAmount}).`);
 }
 
-function buildSalesExport(data: AppData) {
-  const rows = data.orders.map((order) => [
-    order.moment,
-    order.type,
-    order.name,
-    order.customerName,
-    order.customerPhone,
-    order.amount,
-    order.paid,
-    order.unpaid,
-    order.netProfit,
-    order.products.map((item) => `${item.name} x ${item.quantity}`).join("; "),
-  ]);
-  return [["Дата", "Тип", "Документ", "Клиент", "Телефон", "Сумма", "Оплачено", "Долг", "Прибыль", "Товары"], ...rows]
-    .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(";"))
-    .join("\n");
-}
-
 function escapeHtml(value: unknown) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -8810,15 +8714,11 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
   const parts = params.path || [];
   const root = parts[0] || "";
 
-  if (shouldUseLegacyBackend(request, parts)) {
-    return proxyLegacyBackend(request, parts);
-  }
-
   const url = new URL(request.url);
 
   try {
     if (root === "status") return json({ ok: true, service: "ordo-crm-next" });
-    if (root === "super-admin") return handleSuperAdmin(request, parts);
+    if (root === "super-admin") return await handleSuperAdmin(request, parts);
     if (root === "public-reconciliation" && parts[1] && request.method === "GET") {
       const share = await getReconciliationShareByToken(parts[1]);
       if (!share) return error(404, "Ссылка на акт сверки не найдена, отключена или истекла.");
@@ -8829,7 +8729,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       return response;
     }
     const data = await readData();
-    if (root === "crm") return handleCrm(request, parts, data);
+    if (root === "crm") return await handleCrm(request, parts, data);
     if (root === "bot" && parts[1] === "products" && request.method === "GET") {
       requireBotApiKey(request);
       return json({
@@ -8878,8 +8778,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
       return json({ retailStores: availableStores.filter((store) => canUserUseRetailStore(user, store)) });
     }
     if (root === "retail-shifts" && request.method === "GET") return json(await getRetailShiftsForApi(url));
-    if (root === "retail-shifts" && request.method === "POST") return handleRetailShiftAction(request, parts, data);
-    if (root === "retail-fiscal-status" && request.method === "GET") return getRetailFiscalStatusLite(url);
+    if (root === "retail-shifts" && request.method === "POST") return await handleRetailShiftAction(request, parts, data);
+    if (root === "retail-fiscal-status" && request.method === "GET") return await getRetailFiscalStatusLite(url);
     if (root === "retail-fiscalize" && request.method === "POST") {
       const payload = await body(request);
       const documentId = asString(payload.documentId || payload.id || url.searchParams.get("documentId")).trim();
@@ -9045,11 +8945,11 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     if (root === "report" && parts[1] === "session" && request.method === "GET") return json({ authenticated: Boolean(getUserByRequest(request, data)), user: getUserByRequest(request, data) ? publicUser(getUserByRequest(request, data) as CrmUser) : null });
     if (root === "report" && parts[1] === "login" && request.method === "POST") return json({ ok: true, authenticated: true });
     if (root === "report" && parts[1] === "logout" && request.method === "POST") return json({ ok: true });
-    if (root === "expenses") return handleExpenses(request, parts, data);
-    if (root === "deliveries") return handleDeliveries(request, parts, data);
-    if (root === "cod") return handleCod(request, parts, data);
-    if (root === "attendance") return handleAttendance(request, parts, data);
-    if (root === "loyalty") return handleLoyalty(request, parts);
+    if (root === "expenses") return await handleExpenses(request, parts, data);
+    if (root === "deliveries") return await handleDeliveries(request, parts, data);
+    if (root === "cod") return await handleCod(request, parts, data);
+    if (root === "attendance") return await handleAttendance(request, parts, data);
+    if (root === "loyalty") return await handleLoyalty(request, parts);
     if (root === "reconciliation" && parts[1] === "debtors") {
       const user = requireUser(request, data);
       if (parts[2] && parts[3] === "payments" && request.method === "POST") {
@@ -9092,7 +8992,6 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     if (root === "payroll" && parts[1] === "employees" && parts[2] === "config" && request.method === "POST") return json(await savePayrollConfigs(await body(request)));
     if (root === "payroll" && parts[1] === "employees" && request.method === "GET") return json(await getPayrollEmployeesReport(url, data));
     if (root === "payroll") return json(await getPayrollReport(url, data));
-    if (root === "whatsapp" && parts[1] === "customers") return json({ customers: await getCustomers(url.searchParams.get("search") || "") });
     if (root === "customs-calculator" && parts[1] === "history") {
       const user = requireUser(request, data);
       const customsHistoryFilter = (user.role === "owner" || user.role === "admin")
@@ -9277,6 +9176,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path?: 
     if (caught instanceof EmployeePaymentsStorageError) return error(caught.status, caught.message);
     if (caught instanceof ReconciliationSharesStorageError) return error(caught.status, caught.message);
     if (caught instanceof ProductCatalogHistoryStorageError) return error(caught.status, caught.message);
+    console.error(`[api] ${request.method} /${root}:`, caught);
     return error(500, caught instanceof Error ? caught.message : "Internal server error");
   }
 
